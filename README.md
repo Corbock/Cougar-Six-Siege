@@ -9,11 +9,13 @@ npm ci
 npm start
 ```
 
-Open `http://localhost:8000`. The Node server serves the game and WebSocket matchmaking on the same port.
+Open `http://localhost:8000`, or forward port `8000` in the VS Code **Ports** view and open its forwarded address. By default, the game connects to matchmaking at `wss://c6-siege-online.onrender.com/ws`, including when hosted on GitHub Pages.
+
+To use a different matchmaking server, add a `server` query parameter containing its WebSocket URL, for example `?server=ws%3A%2F%2Flocalhost%3A8000%2Fws` for local development. For a public Codespaces server, make the forwarded port public and use its HTTPS address with `wss://` and the `/ws` path. Codespaces can suspend or stop when idle.
 
 ## Deploy on Render
 
-The repository includes a Render Blueprint in `render.yaml`. Push it to GitHub, create a **Blueprint** in the [Render Dashboard](https://dashboard.render.com/), and select this repository. Render builds and starts the web service; open its `onrender.com` URL to play. The game page and matchmaking WebSocket (`/ws`) are hosted together, and HTTPS automatically uses secure WebSockets.
+The repository includes a Render Blueprint in `render.yaml`. Push it to GitHub, create a **Blueprint** in the [Render Dashboard](https://dashboard.render.com/), and select this repository. Render builds and starts the web service; open its `onrender.com` URL to play. The service hosts the game page and matchmaking WebSocket (`/ws`); use the `server` query parameter above to connect to it if its URL differs from the default.
 
 The Blueprint uses Render's free instance plan. Free instances can spin down when idle, so the first connection after inactivity may take a little while and players can be disconnected during restarts. Matchmaking, parties, and active games are kept in server memory and do not persist across restarts. Use an always-on paid instance if you need to avoid free-instance spin-downs.
 

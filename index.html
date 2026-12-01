@@ -997,7 +997,6 @@
 
     function connectMultiplayer() {
       if (multiplayer.socket && [WebSocket.OPEN, WebSocket.CONNECTING].includes(multiplayer.socket.readyState)) return;
-      const protocol = location.protocol === "https:" ? "wss:" : "ws:";
       const configuredUrl = new URLSearchParams(location.search).get("server");
       let serverUrl;
       if (configuredUrl) {
@@ -1009,11 +1008,8 @@
           lobbyStatus(`Invalid matchmaking server URL: ${error.message}`, true);
           return;
         }
-      } else if (location.hostname.endsWith("github.io")) {
-        lobbyStatus("Set ?server=wss://YOUR-SERVER/ws to connect this GitHub Pages site to your game server.", true);
-        return;
       } else {
-        serverUrl = `${protocol}//${location.host}/ws`;
+        serverUrl = "wss://c6-siege-online.onrender.com/ws";
       }
       const socket = multiplayer.socket = new WebSocket(serverUrl);
       const wakeTimer = setTimeout(() => { if (socket.readyState === WebSocket.CONNECTING) lobbyStatus("Waking the game server. This can take up to a minute..."); }, 4000);
