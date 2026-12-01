@@ -45,3 +45,18 @@ test("grenade is released after the pin-pull delay and action then ends", () => 
   context.advanceGrenadeThrow();
   assert.equal(context.grenadeThrowAction, null);
 });
+
+test("Mr L throws toxic and smoke grenades as tornadoes", () => {
+  const context = { charges: {}, renderCam: { x: 0, y: 1.8, z: 0 }, aimDir: () => [0, 0, 1],
+    grenadeThrowAction: null, tNow: 0, selectedOperatorId: "mr-l", paintColor: () => "#ffffff", say() {} };
+  vm.runInNewContext(section("      function useHeld(w) {", "      function throwGrenade(action) {"), context);
+  for (const id of ["smoke", "toxic"]) {
+    context.grenadeThrowAction = null;
+    context.useHeld({ item: { id, name: id }, kind: { uses: 3 } });
+    assert.equal(context.grenadeThrowAction.tornado, true);
+  }
+  context.selectedOperatorId = "custom";
+  context.grenadeThrowAction = null;
+  context.useHeld({ item: { id: "toxic", name: "toxic" }, kind: { uses: 3 } });
+  assert.equal(context.grenadeThrowAction.tornado, false);
+});

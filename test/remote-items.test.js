@@ -14,6 +14,7 @@ function simulation() {
   const testSkin = { id: "test-skin" };
   const context = { Math, ArrayBuffer, DataView, Uint8Array, TextDecoder, EYE: 1.8, CROUCH_EYE: 1.05, tNow: 0, barricadeBuildDuration: 1.35,
     remoteBarricadeActions: new Map(), paintColors: [{ c: "#f6df35" }],
+    finishes: [{ c: "#4b504a" }, { c: "#b49c68" }], customOf: () => ({ finish: 0 }),
     faceSkin: { id: "face", img: { width: 256, height: 256 } },
     skins: [{ id: "circuit", img: { complete: true, naturalWidth: 512 } }], materials: {
     body: "#3d413c", dark: "#252825", metal: "#80857a", blade: "#9da8ad", edge: "#e5eaeb", accent: "#d3ef59", glass: "#4fa3b8", red: "#df563c"
@@ -625,6 +626,71 @@ test("equipped weapon keychains and skins appear on third-person weapon models",
   assert.ok(customized.some((quad) => quad.skin?.id === "circuit" && quad.color === "#f6df35"), "Magazine uses the paint skin");
 });
 
+test("every weapon variant supports keychains in its model", () => {
+  const sim = simulation();
+  vm.runInNewContext(section("    const loadoutSlots = [", "    const operatorRoster =") +
+    "\nglobalThis.weaponItems = [...new Map(loadoutSlots.flatMap((slot) => slot.items).filter((item) => item.dmg).map((item) => [item.id, item])).values()];", sim);
+  for (const item of sim.weaponItems) {
+    const parts = sim.weaponKeychainParts(item, { keychain: "cougar-tag" });
+    assert.ok(parts.some((part) => part.m === "keychain"), `${item.id} is missing a keychain`);
+    assert.equal(sim.weaponKeychainParts(item, { keychain: "none" }).length, 0);
+    const quads = [];
+    sim.worldItemQuads(quads, item.id, { x: 0, y: 1.8, z: 0, yaw: 0, activeSlot: "breaching" },
+      .28, undefined, { keychain: "cougar-tag" });
+    assert.ok(quads.some((quad) => quad.color === "#d3ef59"), `${item.id} keychain is not rendered`);
+  }
+  assert.equal(sim.weaponKeychainParts({ id: "dualies", dmg: 4 }, { keychain: "cougar-tag" })
+    .filter((part) => part.m === "keychain").length, 2);
+});
+
+test("finish colors affect every item model without changing special factory materials", () => {
+  const sim = simulation(), state = { x: 0, y: 1.8, z: 0, yaw: 0, activeSlot: "gadget" };
+  vm.runInNewContext(section("    const loadoutSlots = [", "    const operatorRoster =") +
+    "\nglobalThis.itemIds = [...new Set(loadoutSlots.flatMap((slot) => slot.items).map((item) => item.id))];", sim);
+  for (const id of sim.itemIds) {
+    const plain = [], colored = [];
+    sim.worldItemQuads(plain, id, state, .28, undefined, { finish: 0 });
+    sim.worldItemQuads(colored, id, state, .28, undefined, { finish: 1 });
+    assert.ok(colored.some((quad, i) => quad.color === "#b49c68" && plain[i].color !== quad.color),
+      `${id} must visibly change color`);
+  }
+  const drone = [];
+  sim.droneWorldQuads(drone, { x: 0, y: 0, z: 0, yaw: 0 }, 1);
+  assert.ok(drone.some((quad) => quad.color === "#b49c68"), "Deployed drone should retain its color");
+  assert.equal(sim.finishMaterialColor("karambit", "karambitBlade", 0), sim.materials.karambitBlade);
+  assert.equal(sim.finishMaterialColor("karambit", "karambitBlade", 1, true), "#b49c68");
+});
+
+test("first-person model colors use the selected finish and preserve keychain color", () => {
+  const sim = simulation();
+  Object.assign(sim, { skinOf: () => null, selectedPaintSkin: () => null, paintColor: () => "#f6df35",
+    K: .06, sprintPose: 0, ads: 0 });
+  vm.runInNewContext(section("      const colorOf = ", "      function buildWeapon(") +
+    "\nglobalThis.colorOf = colorOf;\n" +
+    section("      function viewmodelQuads(", "      function droneViewmodelQuads("), sim);
+  for (const id of ["karambit", "drone", "medkit"]) {
+    const parts = vm.runInNewContext(`modelDefs[${JSON.stringify(id)}].parts`, sim);
+    const polys = sim.buildPolys([...parts, ...sim.weaponKeychainParts({ id, dmg: id === "karambit" }, { keychain: "cougar-tag" })]);
+    const points = polys.flatMap((poly) => poly.v);
+    const mid = [0, 1, 2].map((axis) => (Math.min(...points.map((p) => p[axis])) + Math.max(...points.map((p) => p[axis]))) / 2);
+    const weapon = { item: { id }, kind: {}, cfg: { finish: 1, keychain: "cougar-tag" }, mid, polys,
+      magPolys: [], kick: 0, rear: 0, reloadEnd: 0, flash: 0 };
+    const quads = sim.viewmodelQuads(weapon, false);
+    assert.ok(quads.some((quad) => quad.color === "#b49c68"), id);
+    if (id === "karambit") assert.ok(quads.some((quad) => quad.color === "#d3ef59"));
+  }
+});
+
+test("sniper variants have no floating tank rings behind the receiver", () => {
+  const sim = simulation();
+  for (const id of ["longwatch", "cmr", "loudwatch"]) {
+    const parts = vm.runInNewContext(`modelDefs[${JSON.stringify(id)}].parts`, sim);
+    assert.equal(parts.some((part) => part.k === "cyl" && part.axis === "y" &&
+      part.c[0] === -2.35 && part.r >= .3), false, id);
+    assert.equal(parts.some((part) => part.c[0] === -2.35 && part.c[2] >= .8), false, id);
+  }
+});
+
 test("operator faces use the texture and hats are cosmetic geometry", () => {
   const sim = simulation(), state = { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, droneState: true };
   const plain = [], cap = [];
@@ -688,6 +754,10 @@ test("casual third-person models retain equipped shields and Ms C's pistol", () 
   sim.operatorMeshQuads(msC, { operatorId: "ms-c", state }, "#ffffff");
   assert.ok(custom.some((q) => q.pts.every((p) => Math.abs(p[2] - .58) < 1e-8)));
   assert.ok(msC.length > custom.length);
+  const coloredShield = [];
+  sim.operatorMeshQuads(coloredShield, { operatorId: "ms-c", state: { ...state, equippedFinish: 1, sidearmFinish: 1 } }, "#ffffff");
+  assert.ok(coloredShield.filter((quad) => quad.color === "#b49c68").length > 24,
+    "Both the shield panels and sidearm should use their selected colors");
   const other = [];
   sim.operatorMeshQuads(other, { operatorId: "ms-c", state: { ...state, activeSlot: "primary", equippedItem: "mk18", shieldActive: false } }, "#ffffff");
   assert.ok(other.length > 100, "Rifle model should be rendered");

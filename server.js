@@ -60,6 +60,7 @@ const paintColors = ["#f6df35", "#f04c9b", "#32a6ef", "#70df45", "#f78a30", "#a7
 const weaponSkins = new Set(["none", "night-digital", "tiger-stripe", "circuit", "ember"]);
 const weaponKeychains = new Set(["none", "cougar-tag", "lucky-star", "lucky-dice", "mini-drone"]);
 const validPaint = (color) => paintColors.includes(color) ? color : paintColors[0];
+const validFinish = (finish) => Number.isInteger(finish) && finish >= 0 && finish < 6 ? finish : 0;
 const spawnXs = [-17.6, -5.9, 5.9, 17.6, 29.3];
 const spawnZ = 50.5;
 const barrierClampZ = 0.7;
@@ -1164,7 +1165,7 @@ function handleMessage(player, raw) {
     if (["blast", "toxic"].includes(message.kind) && kit.equipment !== message.kind) return;
     const id = String(message.id || "").slice(0, 48);
     if (!id || match.projectiles.has(id) || [...match.projectiles.values()].filter((entry) => entry.owner === player.id).length >= 12) return;
-    const tornado = message.kind === "smoke" && player.operatorId === "mr-l";
+    const tornado = ["smoke", "toxic"].includes(message.kind) && player.operatorId === "mr-l";
     const paint = validPaint(message.paint);
     const positionLimit = match.map === "harbor" ? 240 : 150;
     const x = finite(message.x, positionLimit), y = finite(message.y, 40), z = finite(message.z, positionLimit);
@@ -1228,7 +1229,7 @@ function handleMessage(player, raw) {
     match.projectiles.delete(String(message.id));
     const positionLimit = match.map === "harbor" ? 240 : 150;
     const x = finite(message.x, positionLimit), y = finite(message.y, 40), z = finite(message.z, positionLimit);
-    if (projectile.tornado) match.tornadoes.set(String(message.id), { id: String(message.id), x, y, z, startedAt: Date.now() });
+    if (projectile.tornado) match.tornadoes.set(String(message.id), { id: String(message.id), x, y, z, toxic: projectile.kind === "toxic", startedAt: Date.now() });
     relayToMatch(match, player, { type: "explosion", id: String(message.id), kind: projectile.kind, tornado: projectile.tornado, paint: projectile.paint, x, y, z });
     if (projectile.kind === "molotov" && match.phase === "live") {
       match.fireZones ||= new Map();
@@ -1367,8 +1368,12 @@ function handleMessage(player, raw) {
       paintSkin: weaponSkins.has(state.paintSkin) ? state.paintSkin : "none",
       equippedSkin: weaponSkins.has(state.equippedSkin) ? state.equippedSkin : "none",
       equippedKeychain: weaponKeychains.has(state.equippedKeychain) ? state.equippedKeychain : "none",
+      equippedFinish: validFinish(state.equippedFinish),
       sidearmSkin: weaponSkins.has(state.sidearmSkin) ? state.sidearmSkin : "none",
       sidearmKeychain: weaponKeychains.has(state.sidearmKeychain) ? state.sidearmKeychain : "none",
+      sidearmFinish: validFinish(state.sidearmFinish),
+      droneFinish: validFinish(state.droneFinish),
+      cameraDroneFinish: validFinish(state.cameraDroneFinish),
       rotorAngle: activeSlot && playerLoadout(player)[activeSlot] === "horn-chopper-2000" ? number(state.rotorAngle, Math.PI * 2) : 0,
       companions,
       droneState: !player.cameraDroneDestroyed && state.droneState && typeof state.droneState === "object" ? {
@@ -1464,7 +1469,7 @@ setInterval(() => {
       state: player.state
     }));
     for (const [id, tornado] of match.tornadoes) if (now - tornado.startedAt >= 16000) match.tornadoes.delete(id);
-    const tornadoes = [...match.tornadoes.values()].map(({ id, x, y, z, startedAt }) => ({ id, x, y, z, age: (now - startedAt) / 1000 }));
+    const tornadoes = [...match.tornadoes.values()].map(({ id, x, y, z, toxic, startedAt }) => ({ id, x, y, z, toxic, age: (now - startedAt) / 1000 }));
     const snapshot = JSON.stringify({ type: "snapshot", ...matchInfo(match), serverTime: now,
       phaseMs: Number.isFinite(match.phaseEnd) ? Math.max(0, match.phaseEnd - now) : 0, players: roster, tornadoes });
     for (const id of match.players) {

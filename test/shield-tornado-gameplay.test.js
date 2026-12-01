@@ -133,9 +133,9 @@ test("preset and Custom operators activate only their equipped shield and sniper
 });
 
 test("Mr L and Ms C recharge one grenade every 15 seconds up to capacity", () => {
-  for (const [operator, id] of [["mr-l", "smoke"], ["ms-c", "frag"]]) {
+  for (const [operator, id] of [["mr-l", "smoke"], ["mr-l", "toxic"], ["ms-c", "frag"]]) {
     const messages = [];
-    const context = { selectedOperatorId: operator, charges: { [id]: 0 }, weapons: { [id]: { kind: { uses: 3 } } },
+    const context = { selectedOperatorId: operator, loadout: { equipment: id }, charges: { [id]: 0 }, weapons: { [id]: { kind: { uses: 3 } } },
       tNow: 14.99, nextGrenadeRecharge: 15, say: (message) => messages.push(message) };
     vm.runInNewContext(section(html, "      function rechargeGrenades()", "      function setSmoke("), context);
     context.rechargeGrenades();

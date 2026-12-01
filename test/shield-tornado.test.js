@@ -126,6 +126,8 @@ test("compact medkit opens away from the player, shows remaining bandages, then 
   const lidTriangles = model.lidParts.reduce((count, part) => count + part.triangles.length, 0);
   const context = { Math, tNow: 0, medkitActionStart: 0, medkitActionDuration: 4.2, charges: { medkit: 3 },
     medkitBodyParts: model.bodyParts, medkitLidParts: model.lidParts, materials: model.colors,
+    finish: 0, customOf: () => ({ finish: context.finish }),
+    finishMaterialColor: (_id, material, finish) => finish === 1 && material === "medkitWhite" ? "#b49c68" : model.colors[material],
     qb(list, x0, x1, y0, y1, z0, z1, color, transform = (point) => point) {
       const points = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
         [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]].map(transform);
@@ -140,6 +142,10 @@ test("compact medkit opens away from the player, shows remaining bandages, then 
   assert.ok(lidCenter(1.3, 1) > lidCenter(.5, 1) + .04, "GLB lid should hinge upward");
   assert.ok(lidCenter(1.3, 2) > lidCenter(.5, 2) + .02, "GLB lid should open away from its player-facing front");
   const open = drawAt(1.3);
+  context.finish = 1;
+  assert.ok(drawAt(1.3).slice(0, bodyTriangles + lidTriangles).some((quad) => quad.color === "#b49c68"),
+    "The animated medkit should retain its selected color");
+  context.finish = 0;
   const remainingRollCaps = (count) => {
     context.charges.medkit = count;
     return drawAt(1.5).filter((quad) => quad.color === "#d3d8d0").length;
@@ -286,11 +292,15 @@ test("tornado funnels grow, spiral, rotate, fade, and leave ordinary smoke uncha
   vm.runInNewContext(section("      const smokeFade =", "      function remoteThrow("), context);
   context.smokeFade = vm.runInNewContext("smokeFade", context);
   const tornado = { x: 4, y: 1.5, z: 3, t0: 0, tornado: true };
-  context.smokes.push(tornado, { x: 0, y: 1.5, z: 0, t0: 0, tornado: false });
+  context.smokes.push(tornado, { x: 0, y: 1.5, z: 0, t0: 0, tornado: false, toxic: true });
   context.tNow = 2;
   context.setSmoke(context.prog, true);
   assert.equal(uniforms.smf[0], 1);
   assert.ok(Math.abs(uniforms.smf[1] - .35) < .00001);
+  assert.ok(Math.abs(uniforms["smcol[0]"][0] - .7) < .00001);
+  assert.ok(Math.abs(uniforms["smcol[0]"][1] - .8) < .00001);
+  assert.ok(Math.abs(uniforms["smcol[0]"][2] - .2) < .00001);
+  assert.ok(Math.abs(uniforms["smcol[0]"][3] - .72) < .00001);
   const first = context.tornadoQuads(tornado);
   assert.equal(first.length, 128);
   const radius = (p) => Math.hypot(p[0] - tornado.x, p[2] - tornado.z);
@@ -333,6 +343,34 @@ test("snapshot restores a missed tornado with the right age without duplicating 
   assert.equal(context.smokes.length, 1);
 });
 
+test("toxic explosions preserve pulling, target damage, and freeplay player immunity", () => {
+  const dummy = { x: 1, z: 0, hp: 100 }, player = { health: 100 };
+  const context = { multiplayer: { match: null, remotePlayers: new Map() }, projectiles: [], smokes: [], toxicZones: [],
+    dummies: [dummy], player, cam: { x: 1, z: 0 }, tNow: 0, SMOKE_LIFE: 16, SMOKE_R: 4.5, Math,
+    hurtDummy: (target, damage) => { target.hp -= damage; } };
+  vm.runInNewContext(section("      const smokeFade =", "      function rechargeGrenades()") +
+    section("      function remoteThrow(", "      function firePatchQuads()"), context);
+  context.applyEffect({ pid: "toxic", type: "toxic", x: 0, y: 0, z: 0, tornado: true, own: true });
+  assert.equal(context.smokes[0].toxic, true);
+  assert.equal(context.smokes[0].tornado, true);
+  context.tNow = 1.5;
+  assert.ok(context.tornadoCurrent(context.smokes[0], 4, 0)[0] < 0);
+  context.updateToxicEffects();
+  assert.equal(dummy.hp, 98);
+  assert.equal(player.health, 100);
+});
+
+test("toxic tornado snapshot preserves color and avoids duplicate clouds", () => {
+  const context = { multiplayer: { match: {}, remotePlayers: new Map() }, projectiles: [], smokes: [], toxicZones: [], tNow: 10,
+    SMOKE_LIFE: 16, performance: { now: () => 10000 }, Math };
+  vm.runInNewContext(section("      function remoteThrow(", "      const detonate ="), context);
+  context.syncTornadoes([{ id: "toxic", x: 0, y: 0, z: 0, age: 3, toxic: true }]);
+  context.remoteExplosion({ id: "toxic", kind: "toxic", x: 0, y: 0, z: 0, tornado: true });
+  assert.equal(context.smokes.length, 1);
+  assert.equal(context.smokes[0].toxic, true);
+  assert.equal(context.toxicZones.length, 1);
+});
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(predicate, message) {
   const deadline = Date.now() + 5000;
@@ -362,13 +400,14 @@ test("server relays operator-derived tornado type for throws and explosions", as
   sockets.forEach((socket, i) => socket.on("message", (data) => messages[i].push(JSON.parse(data))));
   await Promise.all(sockets.map((socket) => new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); })));
   const send = (i, message) => sockets[i].send(JSON.stringify(message));
-  send(0, { type: "select_operator", operatorId: "mr-l" });
-  send(1, { type: "select_operator", operatorId: "custom" });
+  send(0, { type: "select_operator", operatorId: "mr-l", loadout: { equipment: "toxic" } });
+  send(1, { type: "select_operator", operatorId: "custom", loadout: { equipment: "toxic" } });
   sockets.forEach((_socket, i) => send(i, { type: "queue", mode: "duel" }));
   await waitFor(() => messages[0].some((m) => m.type === "snapshot" && m.phase === "live"), "Match did not start");
-  for (const [owner, id, expected] of [[0, "tornado", true], [1, "smoke", false]]) {
+  for (const [owner, id, kind, expected] of [[0, "tornado", "smoke", true], [1, "smoke", "smoke", false],
+    [0, "toxic-tornado", "toxic", true], [1, "toxic", "toxic", false]]) {
     const receiver = 1 - owner;
-    send(owner, { type: "throw", id, kind: "smoke", tornado: !expected, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fuse: 1 });
+    send(owner, { type: "throw", id, kind, tornado: !expected, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fuse: 1 });
     const thrown = await waitFor(() => messages[receiver].find((m) => m.type === "throw" && m.id === id), "Throw was not relayed");
     assert.equal(thrown.tornado, expected);
     send(owner, { type: "explode", id, x: 0, y: 0, z: 0 });
@@ -379,6 +418,7 @@ test("server relays operator-derived tornado type for throws and explosions", as
         const snapshot = await waitFor(() => messages[index].find((m) => m.type === "snapshot" && m.tornadoes?.some((entry) => entry.id === id)), "Tornado was not synchronized");
         const tornado = snapshot.tornadoes.find((entry) => entry.id === id);
         assert.ok(tornado.age >= 0 && tornado.age < 16);
+        assert.equal(tornado.toxic, kind === "toxic");
       }
     }
   }

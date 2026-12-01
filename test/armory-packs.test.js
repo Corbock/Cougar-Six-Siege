@@ -10,6 +10,65 @@ function section(start, end) {
   return html.slice(first, last);
 }
 
+test("operator weapon variants persist across refreshes and operator switches", () => {
+  const stored = {};
+  const localStorage = { getItem: (key) => stored[key] || null,
+    setItem: (key, value) => { stored[key] = value; }, removeItem: (key) => { delete stored[key]; } };
+  const setup = section("    const loadoutSlots = [", "    function renderLoadout() {");
+  const select = section("    function selectOperator(id, notifyServer = true) {", "    function setSection(section) {");
+  function client() {
+    const sent = [];
+    const context = { localStorage, sent, document: { querySelector: () => ({}) } };
+    vm.runInNewContext(`${setup}
+      const multiplayer = { socket: { readyState: 1, send: (message) => sent.push(JSON.parse(message)) } };
+      const weaponSelectable = (item) => (!item.rarePack || ["horn-chopper-2000", "lunchbox", "dualies"].includes(item.id)) &&
+        !(selectedOperatorId === "ms-c" && item.id === "dualies");
+      const inspector = {}, operators = [], activeSection = "PLAY";
+      const customOf = () => ({}), saveCustom = () => {}, renderLoadout = () => {};
+      ${select}
+      globalThis.select = selectOperator;
+      globalThis.choose = (slotId, itemId) => {
+        const slot = loadoutSlots.find((entry) => entry.id === slotId);
+        setLoadoutItem(slot, slot.items.find((item) => item.id === itemId));
+        persistLoadout();
+      };
+      globalThis.kit = () => ({ ...loadout });
+    `, context);
+    return context;
+  }
+  const first = client();
+  first.select("mr-m");
+  first.choose("primary", "horn-chopper-2000");
+  first.select("ms-a");
+  first.choose("breaching", "lunchbox");
+  first.select("mr-m");
+  assert.equal(first.kit().primary, "horn-chopper-2000");
+  assert.equal(first.sent.at(-1).loadout.primary, "horn-chopper-2000");
+
+  const refreshed = client();
+  refreshed.select("mr-m");
+  assert.equal(refreshed.kit().primary, "horn-chopper-2000");
+  refreshed.select("ms-a");
+  assert.equal(refreshed.kit().primary, "vector");
+  assert.equal(refreshed.kit().breaching, "lunchbox");
+  refreshed.select("custom");
+  refreshed.choose("primary", "burst3");
+  refreshed.select("mr-m");
+  refreshed.select("custom");
+  assert.equal(refreshed.kit().primary, "burst3");
+
+  stored["c6-operator-loadouts"] = JSON.stringify({
+    "mr-m": { primary: "mk18", breaching: "crowbar" },
+    "ms-c": { secondary: "dualies" }
+  });
+  const invalid = client();
+  invalid.select("mr-m");
+  assert.equal(invalid.kit().primary, "vector");
+  assert.equal(invalid.kit().breaching, "sledgehammer");
+  invalid.select("ms-c");
+  assert.equal(invalid.kit().secondary, "p45");
+});
+
 test("each unique match victory grants and saves exactly one Armory Pack", () => {
   const context = {};
   const award = section("    function awardMatchPack(matchId) {", "    packOpenButton.addEventListener");

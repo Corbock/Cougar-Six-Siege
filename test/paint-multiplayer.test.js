@@ -38,11 +38,19 @@ test("paint colors and impacts synchronize, and invalid paint is rejected", asyn
   const shooter = messages[0].find((m) => m.type === "welcome").playerId;
   send(0, { type: "state", state: { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary",
     equippedPaint: "#32a6ef", dronePaint: "#f04c9b", equippedSkin: "circuit", equippedKeychain: "cougar-tag",
-    sidearmSkin: "ember", sidearmKeychain: "lucky-dice", paintSkin: "circuit", hat: "cap" } });
+    sidearmSkin: "ember", sidearmKeychain: "lucky-dice", equippedFinish: 1, sidearmFinish: 2,
+    droneFinish: 3, cameraDroneFinish: 4, paintSkin: "circuit", hat: "cap" } });
   const snapshot = await waitFor(() => messages[1].find((m) => m.type === "snapshot" &&
     m.players.find((p) => p.id === shooter)?.state.equippedPaint === "#32a6ef"), "Magazine paint was not synchronized");
-  assert.deepEqual(["equippedSkin", "equippedKeychain", "sidearmSkin", "sidearmKeychain", "dronePaint", "paintSkin", "hat"].map((key) =>
-    snapshot.players.find((p) => p.id === shooter).state[key]), ["circuit", "cougar-tag", "ember", "lucky-dice", "#f04c9b", "circuit", "cap"]);
+  assert.deepEqual(["equippedSkin", "equippedKeychain", "sidearmSkin", "sidearmKeychain", "dronePaint", "paintSkin", "hat",
+    "equippedFinish", "sidearmFinish", "droneFinish", "cameraDroneFinish"].map((key) =>
+    snapshot.players.find((p) => p.id === shooter).state[key]), ["circuit", "cougar-tag", "ember", "lucky-dice", "#f04c9b", "circuit", "cap", 1, 2, 3, 4]);
+  send(0, { type: "state", state: { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary",
+    equippedPaint: "#70df45", equippedFinish: -1, sidearmFinish: 6, droneFinish: "2", cameraDroneFinish: 1.5 } });
+  const invalidFinishes = await waitFor(() => messages[1].find((m) => m.type === "snapshot" &&
+    m.players.find((p) => p.id === shooter)?.state.equippedPaint === "#70df45"), "Invalid finish state was not received");
+  assert.deepEqual(["equippedFinish", "sidearmFinish", "droneFinish", "cameraDroneFinish"].map((key) =>
+    invalidFinishes.players.find((p) => p.id === shooter).state[key]), [0, 0, 0, 0]);
   send(0, { type: "paint", point: [0, 1, 2], normal: [0, 0, -1], size: .22, color: "#32a6ef", paintSkin: "circuit" });
   const mark = await waitFor(() => messages[1].find((m) => m.type === "paint"), "Paint impact was not relayed");
   assert.equal(mark.color, "#32a6ef");

@@ -1289,6 +1289,11 @@
     } catch (error) {}
     const operatorInfo = () => operatorRoster.find((operator) => operator.id === selectedOperatorId) || operatorRoster[0];
     const customLoadout = { ...operatorRoster.find((operator) => operator.id === "custom").loadout };
+    let operatorLoadouts = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem("c6-operator-loadouts") || "{}");
+      if (saved && typeof saved === "object" && !Array.isArray(saved)) operatorLoadouts = saved;
+    } catch (error) {}
     let cougarReturnLoadout = null;
     try {
       Object.assign(customLoadout, JSON.parse(localStorage.getItem("c6-loadout") || "{}"));
@@ -1319,7 +1324,9 @@
     }
     const loadoutMaxHealth = () => Object.values(loadout).includes("cougar-blade") ? 300 : 100;
     const persistLoadout = () => {
+      if (selectedOperatorId !== "custom") operatorLoadouts[selectedOperatorId] = { ...loadout };
       try { localStorage.setItem("c6-loadout", JSON.stringify(customLoadout)); } catch (error) {}
+      try { localStorage.setItem("c6-operator-loadouts", JSON.stringify(operatorLoadouts)); } catch (error) {}
       try {
         if (cougarReturnLoadout) localStorage.setItem("c6-cougar-return", JSON.stringify(cougarReturnLoadout));
         else localStorage.removeItem("c6-cougar-return");
@@ -1398,12 +1405,9 @@
           box(x, .02, .37, .25, .09, .035, "dark"), box(x, .02, -.37, .25, .09, .035, "dark")
         ]),
         box(2.95, -.38, 0, 1.45, .1, .78, "dark"),
-        ...[-.92, -.28, .36, 1].map((y) => cyl("y", -2.35, y, 0, .13, .8, "metal")),
         cyl("y", 6.05, -.68, .28, 1.12, .07, "metal"), cyl("y", 6.05, -.68, -.28, 1.12, .07, "metal"),
         box(6.05, -1.24, .28, .32, .1, .14, "dark"), box(6.05, -1.24, -.28, .32, .1, .14, "dark"),
         box(5.5, -.4, .25, .1, .8, .1, "metal"), box(5.5, -.4, -.25, .1, .8, .1, "metal"),
-        cyl("y", -2.35, 1.48, 0, .24, .34, "metal"), cyl("y", -2.35, 1.69, 0, .15, .16, "red"),
-        box(-2.35, .02, .835, .8, .5, .04, "accent"), box(-2.35, .02, .86, .42, .16, .025, "dark"),
         ...[3.1, 3.42, 3.74, 4.06].map((x) => cyl("x", x, .05, 0, .07, .32, "dark")) ],
         mag: [box(.45, -.88, 0, .62, 1.02, .48, "paint", -.08), box(.45, -1.35, 0, .56, .12, .44, "dark"),
           box(.45, -.9, .25, .36, .65, .035, "dark", -.08), box(.45, -.9, -.25, .36, .65, .035, "dark", -.08)] },
@@ -1841,7 +1845,12 @@
     const keychainMounts = {
       mk18: [-2.2, -.55, .4], vector: [-1.25, -.55, .46], hammer: [-1.5, -.52, .4],
       longwatch: [-2.8, -.5, .34], p45: [-1, -1.05, .32], rattler: [-.85, -.95, .38],
-      magnum: [-1.25, -1.08, .3], sledgehammer: [-2, -.25, .28],       karambit: [.9, .25, .28]
+      magnum: [-1.25, -1.08, .3], sledgehammer: [-2, -.25, .28], karambit: [.9, .25, .28],
+      mk19: [-2.8, -.23, .32], burst3: [-2.8, -.28, .38], "horn-chopper-2000": [-2.75, -.54, .58],
+      cmr: [-2.8, -.5, .34], loudwatch: [-2.8, -.5, .34], "slug-v": [-2.8, -.43, .35],
+      "double-pump": [-2.85, -.46, .37], "blunder-b": [-1.5, -.52, .4], dualies: [-1, -1.05, .32],
+      f451: [-1.7, -.75, .52], crowbar: [-1.05, -.19, .2], lunchbox: [-1.8, -.18, .2],
+      "pencil-2": [-1.95, -.1, .12], "cougar-blade": [-2.5, -.3, .32]
     };
     function weaponKeychainParts(item, cfg) {
       if (!item.dmg) return [];
@@ -1870,7 +1879,20 @@
           box(x, tagY, z, .8, .055, .08, "dark"), box(x, tagY, z, .08, .055, .8, "dark"),
           ...[[-.34, -.34], [-.34, .34], [.34, -.34], [.34, .34]].map(([dx, dz]) => ball(x + dx, tagY, z + dz, .09, "metal")));
       }
-      return parts;
+      return item.id === "dualies" ? [...parts, ...offsetPistolParts(parts, -3.4)] : parts;
+    }
+
+    const finishMaterialRoles = {
+      karambit: "karambitBlade", "pencil-2": "red", "cougar-blade": "glass",
+      crowbar: "metal", lunchbox: "metal", drone: "droneBodyGray", "camera-drone": "droneBodyGray",
+      medkit: "medkitWhite", "paint-can": "canBody"
+    };
+    function finishMaterialColor(itemId, material, finishIndex, hasSkin = false) {
+      const finish = finishes[finishIndex] || finishes[0];
+      if (finishIndex !== 0 && material === finishMaterialRoles[itemId]) return finish.c;
+      if (hasSkin) return material === "metal" ? finish.c : materials[material];
+      if (material === "body" || (finishIndex !== 0 && material === "mk18Body")) return finish.c;
+      return materials[material];
     }
 
     function buildPolys(parts) {
@@ -2223,12 +2245,11 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       const s = Math.min(w, h * 1.25) * .42 / model.radius;
-      const cfg = customOf(item), finish = finishes[cfg.finish] || finishes[0];
+      const cfg = customOf(item);
       const skin = item.dmg ? weaponSkin(item.id, cfg.skin) : null;
       const keychain = keychains.find((entry) => entry.id === cfg.keychain);
       const color = (m) => m === "paint" || (m === "mk18Orange" && selectedPaintSkin()) ? paintColor(item) :
-        m === "keychain" ? keychain.color : skin ? (m === "metal" ? finish.c : materials[m]) :
-          (m === "body" ? finish.c : m === "mk18Body" && cfg.finish !== 0 ? finish.c : materials[m]);
+        m === "keychain" ? keychain.color : finishMaterialColor(item.id, m, cfg.finish, Boolean(skin));
       const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
       const rot = ([x, y, z]) => { const x1 = x * cy + z * sy, z1 = -x * sy + z * cy; return [x1, y * cp - z1 * sp, y * sp + z1 * cp]; };
       ctx.fillStyle = "rgba(0,0,0,.35)";
@@ -2733,6 +2754,14 @@
       selectedOperatorId = operator.id;
       inspectTarget = null;
       Object.assign(loadout, operator.id === "custom" ? customLoadout : operator.loadout);
+      if (operator.id !== "custom") {
+        const saved = operatorLoadouts[operator.id];
+        if (saved && typeof saved === "object") loadoutSlots.forEach((slot) => {
+          const item = slot.items.find((entry) => entry.id === saved[slot.id]);
+          const original = slot.items.find((entry) => entry.id === operator.loadout[slot.id]);
+          if (item && original && itemFamily(item) === itemFamily(original) && weaponSelectable(item)) loadout[slot.id] = item.id;
+        });
+      }
       inspector.item = chosen(activeSlot);
       operators.forEach((button, index) => {
         const selected = button.dataset.id === operator.id;
@@ -3398,11 +3427,11 @@
           void main(){ vec3 d=p-cam; vw=d; float x1=d.x*rot.x-d.z*rot.y; float z1=d.x*rot.y+d.z*rot.x; float y2=d.y*rot.z-z1*rot.w; float z2=d.y*rot.w+z1*rot.z;
           float n=.1, f=1000.; gl_Position=vec4(x1*fs.x, y2*fs.y, (z2*(f+n)-2.*f*n)/(f-n), z2); vt=t; vs=s; vd=z2; }`));
         gl.attachShader(texProg, mk(gl.FRAGMENT_SHADER, `precision mediump float; varying vec2 vt; varying vec3 vs; varying float vd; varying vec3 vw; uniform sampler2D tex; uniform vec3 sky;
-          uniform vec4 smc[3]; uniform vec3 smf;
-          vec3 fogIt(vec3 col, vec3 dd){ float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.;
+          uniform vec4 smc[3]; uniform vec3 smf; uniform vec3 smcol[3];
+          vec3 fogIt(vec3 col, vec3 dd){ float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
             for(int i=0;i<3;i++){ vec3 oc=-smc[i].xyz; float b=dot(oc,dir); float h=b*b-dot(oc,oc)+smc[i].w*smc[i].w;
-              if(h>0.){ h=sqrt(h); acc+=max(min(-b+h,L)-max(-b-h,0.),0.)*smf[i]; } }
-            return mix(col, vec3(.72,.74,.76), 1.-exp(-acc*.75)); }
+              if(h>0.){ h=sqrt(h); float density=max(min(-b+h,L)-max(-b-h,0.),0.)*smf[i]; acc+=density; fogColor+=smcol[i]*density; } }
+            return mix(col, acc>0. ? fogColor/acc : col, 1.-exp(-acc*.75)); }
           void main(){ gl_FragColor=vec4(fogIt(mix(texture2D(tex,vt).rgb*vs, sky, clamp(vd/320.,0.,.75)), vw), 1.); }`));
         gl.bindAttribLocation(texProg, 0, "p"); gl.bindAttribLocation(texProg, 1, "t"); gl.bindAttribLocation(texProg, 2, "s");
         gl.linkProgram(texProg);
@@ -3504,11 +3533,11 @@
           void main(){ vec3 d=p-cam; vw=d; float x1=d.x*rot.x-d.z*rot.y; float z1=d.x*rot.y+d.z*rot.x; float y2=d.y*rot.z-z1*rot.w; float z2=d.y*rot.w+z1*rot.z;
           float n=.1, f=1000.; gl_Position=vec4(x1*fs.x, y2*fs.y, (z2*(f+n)-2.*f*n)/(f-n), z2); vc=c; vd=z2; }`));
         gl.attachShader(prog, mk(gl.FRAGMENT_SHADER, `precision mediump float; varying vec3 vc; varying float vd; varying vec3 vw; uniform vec3 sky;
-          uniform vec4 smc[3]; uniform vec3 smf; uniform float al;
-          vec3 fogIt(vec3 col, vec3 dd){ float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.;
+          uniform vec4 smc[3]; uniform vec3 smf; uniform vec3 smcol[3]; uniform float al;
+          vec3 fogIt(vec3 col, vec3 dd){ float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
             for(int i=0;i<3;i++){ vec3 oc=-smc[i].xyz; float b=dot(oc,dir); float h=b*b-dot(oc,oc)+smc[i].w*smc[i].w;
-              if(h>0.){ h=sqrt(h); acc+=max(min(-b+h,L)-max(-b-h,0.),0.)*smf[i]; } }
-            return mix(col, vec3(.72,.74,.76), 1.-exp(-acc*.75)); }
+              if(h>0.){ h=sqrt(h); float density=max(min(-b+h,L)-max(-b-h,0.),0.)*smf[i]; acc+=density; fogColor+=smcol[i]*density; } }
+            return mix(col, acc>0. ? fogColor/acc : col, 1.-exp(-acc*.75)); }
           void main(){ gl_FragColor=vec4(fogIt(mix(vc, sky, clamp(vd/320.,0.,.75)), vw),al); }`));
         gl.linkProgram(prog);
         loc = { p: gl.getAttribLocation(prog, "p"), c: gl.getAttribLocation(prog, "c") };
@@ -3592,11 +3621,10 @@
       const weapons = {};
       let curSlot = "primary";
       const skinOf = (w) => weaponSkin(w.item.id, w.cfg.skin);
-      const colorOf = (w, m) => { const fin = (finishes[w.cfg.finish] || finishes[0]).c; return m === "paint" ||
+      const colorOf = (w, m) => m === "paint" ||
         (m === "mk18Orange" && selectedPaintSkin()) ? paintColor(w.item) :
         m === "keychain" ? keychains.find((entry) => entry.id === w.cfg.keychain).color :
-          skinOf(w) ? (m === "metal" ? fin : materials[m]) :
-            (m === "body" || (m === "mk18Body" && w.cfg.finish !== 0) ? fin : materials[m]); };
+          finishMaterialColor(w.item.id, m, w.cfg.finish, Boolean(skinOf(w)));
       function buildWeapon(item) {
         const def = modelDefs[item.id], cfg = customOf(item);
         const baseKind = kinds[item.type];
@@ -3699,7 +3727,7 @@
         polys.forEach((poly) => list.push({ pts: poly.v.map((point) => transform(poly.rotor ?
           [point[0], point[1] * rotorCos - point[2] * rotorSin, point[1] * rotorSin + point[2] * rotorCos] : point)), uv: poly.uv,
           color: poly.m === "paint" || (poly.m === "mk18Orange" && paintSkin) ? (paint || paintColors[0].c) :
-            poly.m === "keychain" ? charm.color : materials[poly.m],
+            poly.m === "keychain" ? charm.color : finishMaterialColor(itemId, poly.m, appearance.finish ?? 0, Boolean(skin)),
           skin: poly.m === "paint" || poly.m === "mk18Orange" ? paintSkin :
             (poly.m === "body" || poly.m === "mk18Body") ? skin : undefined }));
       }
@@ -3834,20 +3862,21 @@
           const bottom = state.crouched ? .05 : .15, top = state.crouched ? 1.7 : 2.02;
           const windowBottom = state.crouched ? .9 : 1.65, windowTop = state.crouched ? 1.17 : 1.92;
           const panel = (x0, x1, y0, y1, color) => qb(list, x0, x1, y0, y1, .52, .58, color, shieldTransform);
-          panel(-.65, .65, bottom, windowBottom, "#414a3d");
-          panel(-.65, .65, windowTop, top, "#414a3d");
-          panel(-.65, -.38, windowBottom, windowTop, "#414a3d");
-          panel(.38, .65, windowBottom, windowTop, "#414a3d");
+          const shieldColor = state.equippedFinish ? finishMaterialColor("shield", "body", state.equippedFinish) : "#414a3d";
+          panel(-.65, .65, bottom, windowBottom, shieldColor);
+          panel(-.65, .65, windowTop, top, shieldColor);
+          panel(-.65, -.38, windowBottom, windowTop, shieldColor);
+          panel(.38, .65, windowBottom, windowTop, shieldColor);
           panel(-.68, -.65, bottom, top, "#747d78");
           panel(.65, .68, bottom, top, "#747d78");
           if (player.operatorId === "ms-c") worldItemQuads(list, "p45", state, .76, state.sidearmPaint,
-            { skin: state.sidearmSkin, keychain: state.sidearmKeychain, paintSkin: state.paintSkin });
+            { skin: state.sidearmSkin, keychain: state.sidearmKeychain, paintSkin: state.paintSkin, finish: state.sidearmFinish });
         } else if (item && !state.droneState && !building) {
           worldItemQuads(list, item, state, .28, state.equippedPaint,
-            { skin: state.equippedSkin, keychain: state.equippedKeychain, paintSkin: state.paintSkin });
+            { skin: state.equippedSkin, keychain: state.equippedKeychain, paintSkin: state.paintSkin, finish: state.equippedFinish });
         }
       }
-      function droneModelQuads(list, transform) {
+      function droneModelQuads(list, transform, finish = 0) {
         modelDefs.drone.parts.forEach((part) => {
           const spinning = part.nodeName?.startsWith("Prop_");
           const angle = spinning ? tNow * 32 : 0, ca = Math.cos(angle), sa = Math.sin(angle);
@@ -3859,16 +3888,16 @@
                 part.pivot[0] + x * ca - z * sa, point[1], part.pivot[2] + x * sa + z * ca
               ]);
             });
-            list.push({ pts, color: materials[part.m] });
+            list.push({ pts, color: finishMaterialColor("drone", part.m, finish) });
           });
         });
       }
-      function droneWorldQuads(list, state) {
+      function droneWorldQuads(list, state, finish = 0) {
         const c = Math.cos(state.yaw || 0), s = Math.sin(state.yaw || 0);
         const transform = ([x, y, z]) => [
           state.x + x * c + z * s, state.y + .2 + y, state.z - x * s + z * c
         ];
-        droneModelQuads(list, transform);
+        droneModelQuads(list, transform, finish);
       }
       function droneLaserQuads(list, companion, target, color = "#ff3030") {
         if (!target) return;
@@ -5144,7 +5173,7 @@
           if (grenadeThrowAction) return;
           grenadeThrowAction = {
             startedAt: tNow, itemId: id, uses: w.kind.uses, paint: paintColor(w.item),
-            tornado: id === "smoke" && selectedOperatorId === "mr-l",
+            tornado: ["smoke", "toxic"].includes(id) && selectedOperatorId === "mr-l",
             markedFlash: id === "flash" && selectedOperatorId === "mr-m", thrown: false
           };
           return say(id === "molotov" ? "LIGHTING MOLOTOV" : `${w.item.name.toUpperCase()} PIN PULLED`);
@@ -5206,7 +5235,7 @@
       }
       function rechargeGrenades() {
         if (tNow < nextGrenadeRecharge) return;
-        const id = selectedOperatorId === "ms-c" ? "frag" : selectedOperatorId === "mr-l" ? "smoke" : selectedOperatorId === "pyromaniac" ? "molotov" : null;
+        const id = selectedOperatorId === "ms-c" ? "frag" : selectedOperatorId === "mr-l" ? loadout.equipment : selectedOperatorId === "pyromaniac" ? "molotov" : null;
         if (!id) return;
         const current = charges[id] ?? weapons[id].kind.uses;
         if (current < weapons[id].kind.uses) { charges[id] = current + 1; say(id === "frag" ? "FRAG RECHARGED" : id === "molotov" ? "MOLOTOV RECHARGED" : "TORNADO RECHARGED"); }
@@ -5214,15 +5243,17 @@
       }
       function setSmoke(program, on) {
         smokes = smokes.filter((sm) => tNow - sm.t0 < SMOKE_LIFE);
-        const c = new Float32Array(12), f = new Float32Array(3);
+        const c = new Float32Array(12), f = new Float32Array(3), colors = new Float32Array(9);
         for (let i = 0; i < 3; i++) {
           const sm = smokes[smokes.length - 1 - i];
           if (!sm || !on) continue;
           const age = tNow - sm.t0, g = smokeFade(sm);
           c.set([sm.x - renderCam.x, sm.y - renderCam.y, sm.z - renderCam.z,
             SMOKE_R * (.4 + .6 * Math.min(1, age / 1.5)) * (sm.tornado ? .8 : 1)], i * 4); f[i] = g * (sm.tornado ? .35 : 1);
+          colors.set(sm.toxic ? [.7, .8, .2] : [.72, .74, .76], i * 3);
         }
         gl.uniform4fv(gl.getUniformLocation(program, "smc"), c); gl.uniform3fv(gl.getUniformLocation(program, "smf"), f);
+        gl.uniform3fv(gl.getUniformLocation(program, "smcol[0]"), colors);
       }
       function tornadoQuads(sm) {
         const list = [], age = tNow - sm.t0, growth = Math.min(1, Math.max(0, age / 1.5));
@@ -5242,7 +5273,7 @@
         return list;
       }
       function drawTornadoes() {
-        const active = smokes.filter((sm) => (sm.tornado || sm.toxic) && smokeFade(sm) > 0)
+        const active = smokes.filter((sm) => sm.tornado && smokeFade(sm) > 0)
           .sort((a, b) => Math.hypot(b.x - renderCam.x, b.z - renderCam.z) - Math.hypot(a.x - renderCam.x, a.z - renderCam.z));
         if (!active.length) return;
         const alpha = gl.getUniformLocation(prog, "al");
@@ -5275,7 +5306,8 @@
           spawnDebris(p.x, p.y + .2, p.z, 20, true, ["#ffffff", "#fff1b8"], 2, .35);
         } else if (p.type === "toxic") {
           toxicZones.push({ x: p.x, z: p.z, t0: tNow, nextDamageAt: tNow + .5, exposure: new Map() });
-          smokes.push({ id: p.pid, x: p.x, y: Math.max(p.y, .1) + 1.4, z: p.z, t0: tNow, tornado: false, toxic: true });
+          if (!p.tornado || !smokes.some((sm) => sm.tornado && sm.id === p.pid))
+            smokes.push({ id: p.pid, x: p.x, y: Math.max(p.y, .1) + 1.4, z: p.z, t0: tNow, tornado: Boolean(p.tornado), toxic: true });
         } else if (!p.tornado || !smokes.some((sm) => sm.tornado && sm.id === p.pid)) {
           smokes.push({ id: p.pid, x: p.x, y: Math.max(p.y, .1) + 1.4, z: p.z, t0: tNow, tornado: Boolean(p.tornado), toxic: false });
         }
@@ -5346,7 +5378,7 @@
           if (typeof tornado.id !== "string" || ![tornado.x, tornado.y, tornado.z, tornado.age].every(Number.isFinite) ||
               tornado.age < 0 || tornado.age >= SMOKE_LIFE || smokes.some((sm) => sm.tornado && sm.id === tornado.id)) continue;
           smokes.push({ id: tornado.id, x: tornado.x, y: Math.max(tornado.y, .1) + 1.4, z: tornado.z,
-            t0: performance.now() / 1000 - tornado.age, tornado: true });
+            t0: performance.now() / 1000 - tornado.age, tornado: true, toxic: tornado.toxic === true });
         }
       }
       const detonate = (p) => { applyEffect(p); sendMatch({ type: "explode", id: p.pid, x: p.x, y: p.y, z: p.z }); };
@@ -5758,8 +5790,10 @@
           return [caseX + local[0], caseY + hingeY + y * Math.cos(lidAngle) - z * Math.sin(lidAngle),
             caseZ + hingeZ + y * Math.sin(lidAngle) + z * Math.cos(lidAngle)];
         };
+        const medkitFinish = customOf({ id: "medkit" }).finish;
         const drawModelParts = (parts, lid = false) => parts.forEach((part) => part.triangles.forEach((triangle) => {
-          list.push({ pts: triangle.map((point) => medkitPoint(point, lid)), color: materials[part.m] });
+          list.push({ pts: triangle.map((point) => medkitPoint(point, lid)),
+            color: finishMaterialColor("medkit", part.m, medkitFinish) });
         }));
         const addBandageRoll = (center, radius = .022, halfLength = .048) => {
           const sides = 8;
@@ -6060,7 +6094,7 @@
       }
       function droneViewmodelQuads() {
         const list = [];
-        droneModelQuads(list, ([x, y, z]) => [x, y - .55, z + 1.25]);
+        droneModelQuads(list, ([x, y, z]) => [x, y - .55, z + 1.25], customOf({ id: "drone" }).finish);
         return list;
       }
       const skinTex = {};
@@ -6413,8 +6447,9 @@
           const sidearmConfig = customOf({ id: "p45" });
           multiplayer.socket.send(JSON.stringify({ type: "state", state: { ...bodyState, activeSlot: curSlot, equippedPaint: paintColor(cw.item),
             rotorAngle: cw.item.id === "horn-chopper-2000" ? cw.rotorAngle : 0,
-            equippedSkin: cw.cfg.skin, equippedKeychain: cw.cfg.keychain, paintSkin: appearance.paintSkin, sidearmPaint: paintColor({ id: "p45" }),
-            sidearmSkin: sidearmConfig.skin, sidearmKeychain: sidearmConfig.keychain, dronePaint: paintColor({ id: "drone" }), companions,
+            equippedSkin: cw.cfg.skin, equippedKeychain: cw.cfg.keychain, equippedFinish: cw.cfg.finish, paintSkin: appearance.paintSkin, sidearmPaint: paintColor({ id: "p45" }),
+            sidearmSkin: sidearmConfig.skin, sidearmKeychain: sidearmConfig.keychain, sidearmFinish: sidearmConfig.finish, dronePaint: paintColor({ id: "drone" }),
+            droneFinish: customOf({ id: "drone" }).finish, cameraDroneFinish: customOf({ id: "camera-drone" }).finish, companions,
             droneState: drone.active ? { x: renderCam.x, y: renderCam.y, z: renderCam.z, yaw: cam.yaw, pitch: cam.pitch, mode: drone.mode } : null } }));
           multiplayer.lastStateAt = now;
         }
@@ -6449,13 +6484,14 @@
           if (!state || player.health <= 0) return;
           const uniform = player.team === multiplayer.match?.team;
           if (!(dead && player.id === spectate.id)) operatorMeshQuads(dq, player, uniform ? "#667653" : "#8e4a3e");
-          if (state.droneState) droneWorldQuads(dq, state.droneState);
+          if (state.droneState) droneWorldQuads(dq, state.droneState,
+            state.droneState.mode === "camera" ? state.cameraDroneFinish : state.droneFinish);
           (state.companions || []).forEach((companion) => {
-            droneWorldQuads(dq, companion);
+            droneWorldQuads(dq, companion, state.droneFinish);
             if (companion.mode === "attacker" && companion.targetId) droneLaserQuads(dq, companion, remoteDroneTarget(companion.targetId));
           });
         });
-        drone.companions.forEach((companion) => { droneWorldQuads(dq, companion); droneLaserQuads(dq, companion, companion.target); });
+        drone.companions.forEach((companion) => { droneWorldQuads(dq, companion, customOf({ id: "drone" }).finish); droneLaserQuads(dq, companion, companion.target); });
         shieldImpacts = shieldImpacts.filter((impact) => impact.until > tNow);
         shieldImpacts.forEach(({ origin, point }) => droneLaserQuads(dq,
           { x: origin[0], y: origin[1], z: origin[2] }, { x: point[0], y: point[1], z: point[2] }, "#ffd96b"));
