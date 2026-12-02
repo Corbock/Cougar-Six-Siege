@@ -9,9 +9,10 @@ const map = require("../grand-canyon");
 
 function mapColliders(includeCover = true) {
   const colliders = [];
-  map.build((x0, x1, y0, y1, z0, z1, _color, _side, noCollide) => {
+  const addBox = (x0, x1, y0, y1, z0, z1, _color, _side, noCollide) => {
     if (!noCollide) colliders.push({ x0, x1, y0, y1, z0, z1 });
-  }, () => {}, []);
+  };
+  map.build(addBox, () => {}, [], addBox);
   const addWall = (x, z, along, length) => colliders.push(along === "x"
     ? { x0: x - length / 2, x1: x + length / 2, y0: 0, y1: 2.2, z0: z - .09, z1: z + .09 }
     : { x0: x - .09, x1: x + .09, y0: 0, y1: 2.2, z0: z - length / 2, z1: z + length / 2 });
@@ -221,7 +222,7 @@ test("hallway and cafeteria walls have the requested brick finishes without addi
   assert.ok(beige.some((box) => Math.abs(box[4] - map.point(0, 164 - .02).z) < 1e-8 && box[2] === 0 && box[3] === 4.1 && box[8] === true));
   assert.ok(beige.some((box) => Math.abs(box[4] - map.point(0, 138.34).z) < 1e-8 && box[8] === true));
   const red = facade("@canyon-red-brick");
-  assert.equal(red.length, 18);
+  assert.equal(red.length, 25);
   assert.ok(red.every((box) => box[2] === 0 && box[3] === 4.1 && box[8] === false));
   const bands = [
     ["@canyon-white-brick*#ed3034", 0, 1.15],
@@ -276,7 +277,9 @@ test("seeded wooden cover is breakable, synchronized, and restored on reset", ()
     assert.ok(a >= 0 && b > a);
     return html.slice(a, b);
   };
-  const context = { GrandCanyon: map, isCanyon: () => true, barricades: [], colliders: [], BAR_TH: .12,
+  const canyonPartitions = [];
+  map.build(() => {}, () => {}, [], () => {}, () => {}, [], (part) => canyonPartitions.push(part));
+  const context = { GrandCanyon: map, canyonPartitions, isCanyon: () => true, barricades: [], colliders: [], BAR_TH: .12,
     CELL: .2, CELL_HP: 50, STEEL_HP: 150, WOODS: ["#8b5e34"], qb: () => {}, spawnDebris: () => {},
     multiplayer: { match: {} } };
   vm.runInNewContext(
@@ -285,7 +288,7 @@ test("seeded wooden cover is breakable, synchronized, and restored on reset", ()
     slice("      function makeBarricade(", "      function resetBarricades()") +
     slice("      function seedBarricades()", "      const pickups ="), context);
   context.seedBarricades();
-  assert.equal(context.barricades.length, map.cover.length);
+  assert.equal(context.barricades.length, map.cover.length + canyonPartitions.length);
   const first = context.barricades[0], hit = [0, 1, 0];
   hit[first.ax] = first.n;
   hit[first.ta] = (first.a0 + first.a1) / 2;
@@ -337,19 +340,118 @@ test("classroom boards face away from entrances and signs read from the hallway"
   }
 });
 
-test("cafeteria glass is emitted separately and remains collision geometry", () => {
+test("cafeteria glass panels and brick pillars surround a barricadable north opening", () => {
   const boxes = [], glass = [];
   map.build((x0, x1, y0, y1, z0, z1, color) => boxes.push({ x0, x1, y0, y1, z0, z1, color }),
     () => {}, [], (x0, x1, y0, y1, z0, z1) => glass.push({ x0, x1, y0, y1, z0, z1 }));
-  assert.equal(glass.length, 1);
-  const wall = glass[0], middle = map.point(30, 278);
-  assert.equal(traversable(glass, middle.x, middle.z), false);
-  assert.ok(wall.z0 <= map.point(0, 225).z && wall.z1 >= map.point(0, 331).z);
-  assert.equal(boxes.some((box) => box.x0 === wall.x0 && box.x1 === wall.x1 && box.z0 === wall.z0 && box.z1 === wall.z1), false);
+  const wallX = map.point(30, 0).x;
+  assert.equal(glass.length, 8);
+  const pillars = boxes.filter((box) => box.color === "@canyon-red-brick" && box.x0 < wallX && box.x1 > wallX);
+  assert.equal(pillars.length, 7);
+  for (const z of [226.5, 235, 250, 270, 290, 310, 325]) {
+    const point = map.point(30, z);
+    assert.equal(traversable(glass, point.x, point.z), false, `missing glass at ${z}`);
+  }
+  const openingPoint = map.point(30, 230.75);
+  assert.equal(traversable([...glass, ...pillars], openingPoint.x, openingPoint.z), true);
+  const opening = map.openings.find((entry) => entry.ax === 0 && entry.n === wallX &&
+    entry.a0 < openingPoint.z && entry.a1 > openingPoint.z);
+  assert.ok(opening, "cafeteria opening must accept barricades");
+  assert.ok(glass.some((box) => box.y0 === opening.y1 && box.z0 === opening.a0 && box.z1 === opening.a1));
   const client = fs.readFileSync("index.html", "utf8");
   assert.match(client, /box\(x0, x1, y0, y1, z0, z1, "#9acbd2"\)/);
-  assert.match(client, /gl\.uniform1f\(u\("al"\), \.28\); drawDynamic\(canyonGlass, true\)/);
+  assert.match(client, /gl\.uniform1f\(u\("al"\), \.28\); drawDynamic\(canyonGlass\.concat\(dq\.filter\(\(q\) => q\.glass\)\), true\)/);
   assert.match(client, /isCanyon\(\) \? GrandCanyon\.bounds/);
+});
+
+test("classroom partitions and cafeteria glass become unique breakable panels without changing hallway walls", () => {
+  const panels = [], boxes = [];
+  map.build((...box) => boxes.push(box), () => {}, [], () => {}, () => {}, [], (panel) => panels.push(panel));
+  const at = (x, z) => {
+    const p = map.point(x, z);
+    return panels.filter((panel) => Math.abs(panel.n - (panel.ax === 0 ? p.x : p.z)) < 1e-8 &&
+      (panel.ax === 0 ? p.z : p.x) > panel.a0 && (panel.ax === 0 ? p.z : p.x) < panel.a1);
+  };
+  assert.equal(at(80, 52).filter((p) => p.material === "wall").length, 1);
+  assert.equal(at(369, 70).filter((p) => p.material === "wall").length, 1);
+  assert.equal(at(30, 250).filter((p) => p.material === "glass").length, 1);
+  assert.equal(at(65, 38).length, 0);
+  assert.equal(at(65, 0).length, 0);
+  const p = map.point(80, 52);
+  assert.ok(!boxes.some((b) => !b[8] && b[0] < p.x && b[1] > p.x && b[4] < p.z && b[5] > p.z && b[2] < 1.8 && b[3] > 1.8));
+  for (const texture of ["barricade-board", "barricade-dark", "damaged-wood"])
+    assert.ok(fs.existsSync(`assets/tex/${texture}.jpg`));
+  const wood = panels.filter((panel) => panel.material === "wall");
+  assert.equal(wood.length, 20);
+  assert.equal(wood.filter((panel) => (panel.ax === 0 ? panel.n : (panel.a0 + panel.a1) / 2) < (map.bounds.x0 + map.bounds.x1) / 2).length, 3);
+  const cells = panels.reduce((sum, panel) => sum + Math.max(2, Math.round((panel.a1 - panel.a0) / .2)) *
+    Math.max(2, Math.round((panel.y1 - panel.y0) / .2)), 0);
+  assert.ok(cells < 22000, `expected fewer dynamic cells after splitting, got ${cells}`);
+});
+
+test("wood partitions retain exactly one middle third, except 70 percent of eastern walls", () => {
+  const parts = Array.from({ length: 11 }, (_, i) => ({
+    ax: 0, ta: 2, n: i < 10 ? -10 - i : 10, a0: 0, a1: 9, y0: 0, y1: 4, material: "wall", thickness: .4
+  }));
+  const sections = map.splitWoodPartitions(parts, 0);
+  for (const part of parts) {
+    const pieces = sections.filter((section) => section.n === part.n);
+    if (pieces.length === 1) assert.deepEqual([pieces[0].material, pieces[0].a0, pieces[0].a1], ["solid", 0, 9]);
+    else assert.deepEqual(pieces.map((piece) => [piece.material, piece.a0, piece.a1]),
+      [["solid", 0, 3], ["wall", 3, 6], ["solid", 6, 9]]);
+  }
+  assert.equal(sections.filter((section) => section.n < 0 && section.material === "wall").length, 3);
+  assert.equal(sections.filter((section) => section.n < 0 && section.material === "solid" && section.a1 - section.a0 === 9).length, 7);
+  assert.deepEqual(map.splitWoodPartitions(parts, 0), sections, "partition selection must be deterministic");
+});
+
+test("classrooms have supported desks, chairs, and region-specific decorations", () => {
+  const boxes = [], meshes = [];
+  map.build((x0, x1, y0, y1, z0, z1, color) => boxes.push({ x0, x1, y0, y1, z0, z1, color }),
+    (list, pts, color) => list.push({ pts, color }), [], undefined, undefined, meshes);
+  const inside = (box, room) => {
+    const a = map.point(room.x0, room.z0), b = map.point(room.x1, room.z1);
+    return box.x0 >= b.x && box.x1 <= a.x && box.z0 >= a.z && box.z1 <= b.z;
+  };
+  for (const room of map.rooms.filter((r) => !r.bathroom && !r.cafeteria)) {
+    const furnishings = boxes.filter((box) => inside(box, room));
+    const front = furnishings.filter((box) => box.color === "#765039" && box.y0 === .72);
+    assert.equal(front.length, 1, `${room.name} needs a front desk`);
+    const desk = front[0];
+    assert.ok(furnishings.some((box) => box.color === "#555d60" && box.y0 === 0 && box.y1 === .72 &&
+      box.x0 >= desk.x0 && box.x1 <= desk.x1 && box.z0 >= desk.z0 && box.z1 <= desk.z1), `${room.name} front desk needs legs`);
+    assert.ok(furnishings.filter((box) => box.color === "#c39a70").length >= 3, `${room.name} needs student desks`);
+    assert.ok(furnishings.some((box) => box.color === "#7d3434" && box.y0 === .42), `${room.name} needs chairs`);
+    const decoration = room.z0 === 0 ? "#d5e8e7" : room.x0 >= 337 ? "#70a9bd" : "#f1c735";
+    assert.ok(furnishings.some((box) => box.color === decoration), `${room.name} is missing its regional decoration`);
+  }
+  assert.ok(boxes.some((box) => box.color === "#63432e"), "some rooms need bookshelves");
+  assert.ok(boxes.some((box) => box.color === "#4f813f"), "some rooms need plants");
+  assert.ok(meshes.some((mesh) => mesh.color === "#4387a8"), "globes need visible ocean");
+});
+
+test("plants and spherical globes stay clear of classroom entrances", () => {
+  const boxes = [], meshes = [];
+  map.build((x0, x1, y0, y1, z0, z1, color) => boxes.push({ x0, x1, y0, y1, z0, z1, color }),
+    (list, pts, color) => list.push({ pts, color }), [], undefined, undefined, meshes);
+  const decorations = boxes.filter((box) => ["#a55f43", "#4f813f", "#66543d"].includes(box.color));
+  for (const room of map.rooms.filter((r) => !r.bathroom && !r.cafeteria && r.door !== "east")) {
+    const a = map.point(room.x0, room.z0), b = map.point(room.x1, room.z1);
+    const door = map.point(room.doorAt, room.door === "north" ? room.z0 : room.z1);
+    const inRoom = decorations.filter((box) => box.x0 >= b.x && box.x1 <= a.x && box.z0 >= a.z && box.z1 <= b.z);
+    for (const box of inRoom) {
+      const nearDoorX = box.x0 < door.x + 1.75 * map.scale + .35 && box.x1 > door.x - 1.75 * map.scale - .35;
+      const nearDoorZ = room.door === "north" ? box.z0 < door.z + 5 * map.scale : box.z1 > door.z - 5 * map.scale;
+      assert.ok(!nearDoorX || !nearDoorZ, `${room.name} decoration obstructs its entrance`);
+    }
+  }
+  for (const room of map.rooms.filter((r) => r.x0 >= 337 && r.z0 !== 0)) {
+    const center = map.point(room.x0 + 3, room.door === "north" ? room.z1 - 4 : room.z0 + 4);
+    const globe = meshes.filter((mesh) => mesh.pts.every(([x, y, z]) =>
+      Math.abs(Math.hypot(x - center.x, y - 1.45, z - center.z) - .65) < 1e-8));
+    assert.ok(globe.length > 50, `${room.name} needs a spherical globe`);
+    assert.ok(globe.some((mesh) => mesh.color === "#4387a8") && globe.some((mesh) => mesh.color === "#8fae68"));
+  }
 });
 
 test("each marked Grand Canyon site can be selected and has a distinct HUD label", () => {

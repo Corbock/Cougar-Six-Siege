@@ -1287,8 +1287,13 @@ function handleMessage(player, raw) {
         paintSkin: paint && weaponSkins.has(message.paintSkin) ? message.paintSkin : "none" });
     } else if (message.op === "unsteel") {
       if (player.state.activeSlot !== "breaching" || playerLoadout(player).breaching !== "crowbar") return;
-      relayToMatch(match, player, { type: "bar", op: "unsteel", id });
-    } else if (message.op === "repair" || message.op === "steel") relayToMatch(match, player, { type: "bar", op: message.op, id });
+      const p = Array.isArray(message.p) && message.p.length === 3 && message.p.every(Number.isFinite) ? message.p : null;
+      relayToMatch(match, player, { type: "bar", op: "unsteel", id, p });
+    } else if (message.op === "repair" || message.op === "steel") {
+      const p = Array.isArray(message.p) && message.p.length === 3 && message.p.every(Number.isFinite) ? message.p : null;
+      const color = paintColors.includes(message.color) ? message.color : "#d6dad2";
+      relayToMatch(match, player, { type: "bar", op: message.op, id, p, color });
+    }
     return;
   }
   if (message.type === "pickup" && player.matchId) {

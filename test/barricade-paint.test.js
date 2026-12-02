@@ -159,3 +159,101 @@ test("paint skins are retained for relayed stains and mapped to surviving cells"
   assert.equal(b.paint[2 * b.cols + 2].skin, "circuit");
   assert.ok(b.quads.some((quad) => quad.skin?.id === "circuit" && quad.uv.length === quad.pts.length));
 });
+
+test("breakable walls retain holes and stains, and repairs cover 13 by 18 cells", () => {
+  const { context: sim } = simulation();
+  const wall = sim.makeBarricade({ id: "wall", ax: 2, ta: 0, n: 2, a0: 0, a1: 4, y0: 0, y1: 4, material: "wall", thickness: .42 });
+  const point = [2.1, 2.1, 2];
+  sim.hitBarricade(wall, point, .01, 100, false, "bullet", "#32a6ef", "circuit");
+  const center = 10 * wall.cols + 10;
+  assert.equal(wall.hp[center], 0);
+  sim.rebuildBarricade(wall);
+  assert.ok(!sim.colliders.some((s) => s.bar === wall && s.x0 < point[0] && s.x1 > point[0] && s.y0 < point[1] && s.y1 > point[1]));
+  assert.ok(wall.quads.some((q) => q.skin?.id === "circuit"));
+  sim.remoteBarricade({ op: "repair", id: wall.id, p: point });
+  assert.equal(wall.cells.filter((cell) => cell === 1).length, 234);
+  assert.ok(wall.cells.slice(1 * wall.cols + 4, 1 * wall.cols + 17).every((cell) => cell === 1));
+  assert.equal(wall.cells[1 * wall.cols + 3], 0);
+  assert.equal(wall.cells[19 * wall.cols + 10], 0);
+  assert.equal(wall.hp[center], 50);
+  sim.rebuildBarricade(wall);
+  assert.ok(wall.quads.some((q) => q.color === "@barricade-board" || q.color === "@barricade-dark"));
+  assert.ok(wall.quads.some((q) => q.color === "@damaged-wood"));
+  sim.remoteBarricade({ op: "steel", id: wall.id, p: point, color: "#f04c9b" });
+  assert.ok(wall.cells.every((cell) => cell === 2), "reinforcement covers the whole breakable section");
+  assert.ok(wall.hp.every((health) => health === 150));
+  assert.ok(wall.steelColors.every((color) => color === "#f04c9b"));
+  sim.remoteBarricade({ op: "unsteel", id: wall.id, p: point });
+  assert.ok(wall.cells.every((cell) => cell === 1));
+});
+
+test("glass reinforcement only targets an existing wood patch and synchronizes its exact cells", () => {
+  const sender = simulation(), receiver = simulation();
+  const fit = { id: "glass", ax: 0, ta: 2, n: 0, a0: 0, a1: 8, y0: 0, y1: 8, material: "glass" };
+  const a = sender.context.makeBarricade({ ...fit }), b = receiver.context.makeBarricade({ ...fit });
+  assert.ok(a.quads.some((q) => q.glass));
+  const point = [0, 4.1, 4.1], message = { op: "steel", id: "glass", p: point, color: "#f04c9b" };
+  sender.context.remoteBarricade(message);
+  assert.ok(a.cells.every((cell) => cell === 0), "bare glass cannot be reinforced");
+  const repair = { op: "repair", id: "glass", p: point };
+  sender.context.remoteBarricade(repair);
+  receiver.context.remoteBarricade(repair);
+  sender.context.remoteBarricade(message);
+  receiver.context.remoteBarricade(message);
+  assert.equal(a.cells.filter((cell) => cell === 2).length, 234);
+  assert.deepEqual(Array.from(a.cells), Array.from(b.cells));
+  sender.context.rebuildBarricade(a);
+  assert.ok(a.quads.some((q) => q.color === "@light-grey-metal"));
+  assert.ok(a.quads.some((q) => q.color === "#f04c9b"));
+  const protectedIndex = 20 * a.cols + 20;
+  sender.context.hitBarricade(a, point, .01, 100, false, "bullet", "#32a6ef");
+  assert.equal(a.hp[protectedIndex], 150);
+  sender.context.hitBarricade(a, [0, .1, .1], .01, 100, false, "bullet", null);
+  assert.equal(a.hp[0], 0);
+  sender.context.remoteBarricade({ op: "repair", id: "glass", p: [0, .1, .1] });
+  sender.context.remoteBarricade({ op: "steel", id: "glass", p: [0, .1, .1], color: "#f04c9b" });
+  sender.context.remoteBarricade({ op: "unsteel", id: "glass", p: [0, .1, .1] });
+  assert.equal(a.cells[0], 1);
+  assert.equal(a.cells[protectedIndex], 2, "removing one patch must leave an adjacent patch reinforced");
+  a.hp.fill(0);
+  sender.context.rebuildBarricade(a);
+  assert.ok(sender.context.barricades.includes(a));
+  sender.context.remoteBarricade({ op: "repair", id: "glass", p: point });
+  assert.equal(a.hp.filter((health) => health > 0).length, 234);
+});
+
+test("steel bars on bare glass do not consume a charge or send a reinforcement", () => {
+  const { context: sim } = simulation(), sent = [], notices = [];
+  const glass = sim.makeBarricade({ id: "glass", ax: 0, ta: 2, n: 0, a0: 0, a1: 4, y0: 0, y1: 4, material: "glass" });
+  Object.assign(sim, { renderCam: { x: 1, y: 2, z: 2 }, aimDir: () => [-1, 0, 0],
+    aimedBarricade: () => glass, charges: {}, paintColor: () => "#f04c9b", sendMatch: (m) => sent.push(m),
+    say: (m) => notices.push(m), barricadeActionStart: -1 });
+  vm.runInNewContext(section("      function useHeld(", "      function throwGrenade("), sim);
+  const weapon = { item: { id: "steel-bars" }, kind: { uses: 4 } };
+  sim.useHeld(weapon);
+  assert.equal(notices.pop(), "AIM AT A WOOD BARRICADE");
+  assert.equal(sim.charges["steel-bars"], undefined);
+  assert.equal(sent.length, 0);
+  sim.patchWall(glass, [0, 2, 2], false, null);
+  sim.useHeld(weapon);
+  assert.equal(sim.charges["steel-bars"], 3);
+  assert.equal(sent[0].op, "steel");
+  assert.equal(sent[0].color, "#f04c9b");
+});
+
+test("both concession stands have breakable interior partitions but retain solid exterior walls", () => {
+  const boxes = [], context = { Math, GrandCanyon: require("../grand-canyon"), flat: [], quad() {}, BRICK: "#brick", CONC: "#concrete", RED: "#red", REDD: "#darkred", RUST: "#rust", SNACK: "#snack",
+    box(x0, x1, y0, y1, z0, z1, color, side, noCollide) {
+      if (!noCollide) boxes.push({ x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0, y1, z0: Math.min(z0, z1), z1: Math.max(z0, z1) });
+    } };
+  vm.runInNewContext(section("      const fieldPartitions = [];", "      const fieldScene =") + "\nthis.parts = fieldPartitions;", context);
+  assert.equal(context.parts.length, 4);
+  for (const [cx, cz, fx, fz] of [[-90, -38, 1, -1], [90, 38, -1, 1]]) {
+    const shared = context.parts.find((p) => p.ax === 2 && Math.abs(p.n - (cz + fz * 4.9)) < 1e-8);
+    const divider = context.parts.find((p) => p.ax === 0 && p.n === cx + fx * 6);
+    assert.ok(shared && divider);
+    assert.ok(boxes.some((b) => b.x0 <= cx && b.x1 >= cx && b.z0 < cz && b.z1 > cz && b.y1 === 3.2));
+    const x = (shared.a0 + shared.a1) / 2, z = cz + fz * 4.9;
+    assert.ok(!boxes.some((b) => b.x0 < x && b.x1 > x && b.z0 < z && b.z1 > z && b.y0 < 1.8 && b.y1 > 1.8));
+  }
+});

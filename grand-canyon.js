@@ -8,6 +8,23 @@
     x0: Math.min(point(0, 0).x, point(510, 0).x), x1: Math.max(point(0, 0).x, point(510, 0).x),
     z0: point(0, 0).z, z1: point(0, 331).z
   };
+  function splitWoodPartitions(parts, eastBoundary = null) {
+    const east = eastBoundary == null ? [] : parts.filter((part) =>
+      (part.ax === 0 ? part.n : (part.a0 + part.a1) / 2) < eastBoundary);
+    const keepCount = east.length - Math.round(east.length * .7);
+    let eastIndex = 0;
+    return parts.flatMap((part) => {
+      const isEast = eastBoundary != null && (part.ax === 0 ? part.n : (part.a0 + part.a1) / 2) < eastBoundary;
+      const keep = !isEast || Math.floor((eastIndex + 1) * keepCount / east.length) > Math.floor(eastIndex * keepCount / east.length);
+      if (isEast) eastIndex++;
+      if (!keep) return [{ ...part, material: "solid" }];
+      const third = (part.a1 - part.a0) / 3;
+      return [0, 1, 2].map((i) => ({
+        ...part, a0: part.a0 + i * third, a1: i === 2 ? part.a1 : part.a0 + (i + 1) * third,
+        material: i === 1 ? "wall" : "solid"
+      }));
+    });
+  }
   const sites = {
     a101: { ...point(14, 88), y: 0 },
     northBath: { ...point(160, 58), y: 0 },
@@ -50,6 +67,7 @@
     { name: "CAFETERIA", x0: 30, x1: 184, z0: 225, z1: 331, door: "north", doorAt: 140, cafeteria: true }
   ];
   const doorHalf = (room) => room.cafeteria ? 2.5 : 1.75;
+  const cafeteriaGlassOpening = { x: 30, z0: 229, z1: 232.5 };
   const cafeteriaBarricades = [
     { x: 57, z: 300, along: "x", length: 4.5 },
     { x: 91, z: 300, along: "z", length: 4.5, corner: [1, 1] },
@@ -105,6 +123,11 @@
       return { ax, ta, n, a0: along - doorHalf(room) * scale, a1: along + doorHalf(room) * scale, y0: 0, y1: 2.6 };
     });
   });
+  openings.push({
+    ax: 0, ta: 2, n: point(cafeteriaGlassOpening.x, 0).x,
+    a0: point(0, cafeteriaGlassOpening.z0).z, a1: point(0, cafeteriaGlassOpening.z1).z,
+    y0: 0, y1: 2.6
+  });
   function findOpening(origin, direction, maxDistance, clearance) {
     let best = null, nearest = maxDistance;
     for (const opening of openings) {
@@ -121,8 +144,14 @@
     }
     return best;
   }
-  function build(box, quad, flat, glassBox, poster) {
+  function build(box, quad, flat, glassBox, poster, solid = flat, breakable = null) {
     const p = point, wall = "@canyon-wood-panels", trim = "#7a3034";
+    const partitions = [];
+    const partition = (ax, n, a0, a1) => {
+      const center = ax === 0 ? p(n, 0).x : p(0, n).z;
+      const ends = ax === 0 ? [p(0, a0).z, p(0, a1).z] : [p(a0, 0).x, p(a1, 0).x];
+      partitions.push({ ax, ta: ax === 0 ? 2 : 0, n: center, a0: Math.min(...ends), a1: Math.max(...ends), y0: 0, y1: 4.1, material: "wall" });
+    };
     const rect = (x0, x1, y0, y1, z0, z1, color, side = color, noCollide = false) => {
       const a = p(x0, z0), b = p(x1, z1);
       box(Math.min(a.x, b.x), Math.max(a.x, b.x), y0, y1, a.z, b.z, color, side, noCollide);
@@ -134,6 +163,38 @@
     const prop = (anchorX, anchorZ, x0, x1, y0, y1, z0, z1, color, side = color, noCollide = false) =>
       rect(anchorX + (x0 - anchorX) / 2, anchorX + (x1 - anchorX) / 2, y0, y1,
         anchorZ + (z0 - anchorZ) / 2, anchorZ + (z1 - anchorZ) / 2, color, side, noCollide);
+    const table = (x, z, width, depth, color) => {
+      rect(x - width / 2, x + width / 2, .72, .84, z - depth / 2, z + depth / 2, color);
+      for (const dx of [-width / 2 + .3, width / 2 - .3]) for (const dz of [-depth / 2 + .3, depth / 2 - .3])
+        rect(x + dx - .15, x + dx + .15, 0, .72, z + dz - .15, z + dz + .15, "#555d60");
+    };
+    const chair = (x, z, door) => {
+      rect(x - .65, x + .65, .42, .52, z - .65, z + .65, "#7d3434");
+      if (door === "east") rect(x + .52, x + .65, .52, 1.05, z - .65, z + .65, "#7d3434");
+      else {
+        const back = z + (door === "north" ? -.55 : .55);
+        rect(x - .65, x + .65, .52, 1.05, back - .1, back + .1, "#7d3434");
+      }
+      for (const dx of [-.5, .5]) for (const dz of [-.5, .5])
+        rect(x + dx - .07, x + dx + .07, 0, .42, z + dz - .07, z + dz + .07, "#555d60");
+    };
+    const globe = (x, z) => {
+      const center = p(x, z), radius = .65, lat = 8, lon = 16;
+      const vertex = (a, b) => [
+        center.x + radius * Math.sin(a) * Math.cos(b),
+        1.45 + radius * Math.cos(a),
+        center.z + radius * Math.sin(a) * Math.sin(b)
+      ];
+      for (let i = 0; i < lat; i++) for (let j = 0; j < lon; j++) {
+        const a0 = i * Math.PI / lat, a1 = (i + 1) * Math.PI / lat;
+        const b0 = j * 2 * Math.PI / lon, b1 = (j + 1) * 2 * Math.PI / lon;
+        const land = (i === 2 && j >= 2 && j <= 4) || (i === 3 && j >= 1 && j <= 4) ||
+          (i === 4 && j >= 3 && j <= 5) || (i === 5 && j === 4) ||
+          (i === 2 && j >= 9 && j <= 13) || (i === 3 && j >= 9 && j <= 14) ||
+          (i === 4 && j >= 10 && j <= 11) || (i === 5 && (j === 10 || j === 14));
+        quad(solid, [vertex(a0, b0), vertex(a1, b0), vertex(a1, b1), vertex(a0, b1)], land ? "#8fae68" : "#4387a8");
+      }
+    };
     const facade = (x0, x1, z0, z1, mainHall) => {
       const bands = mainHall ? [[0, 4.1, "@canyon-beige-brick"]] : [
         [0, 1.15, "@canyon-white-brick*#ed3034"],
@@ -201,7 +262,9 @@
       const openings = room.doors ?? [middle];
       const horizontal = (z, hasDoor) => {
         const segment = (a, b) => {
-          rect(a, b, 0, 4.1, z - .35, z + .35, roomWall);
+          const interior = !room.cafeteria && !hasDoor && z !== 0 && z !== 331 && ![29, 38, 77, 88, 99, 108, 138].includes(z);
+          if (interior && breakable) partition(2, z, a, b);
+          else rect(a, b, 0, 4.1, z - .35, z + .35, roomWall);
           if (!room.cafeteria && (hasDoor || [29, 38, 77, 88, 99, 108, 138].includes(z))) {
             const face = z + (z === z0 ? -.35 : .35);
             facade(a, b, face - .01, face + .01, z === 138);
@@ -217,13 +280,25 @@
         segment(edge, x1);
       };
       const vertical = (x, hasDoor) => {
-        if (room.cafeteria && x === x0 && glassBox) {
-          const a = p(x - .35, z0), b = p(x + .35, z1);
-          glassBox(a.x, b.x, 0, 4.1, a.z, b.z);
+        if (room.cafeteria && x === x0) {
+          const glass = (a, b, y0 = 0, y1 = 4.1) => {
+            const start = p(x - .35, a), end = p(x + .35, b);
+            if (breakable) breakable({ ax: 0, ta: 2, n: p(x, 0).x, a0: start.z, a1: end.z, y0, y1, material: "glass", thickness: .42 });
+            else if (glassBox) glassBox(Math.min(start.x, end.x), Math.max(start.x, end.x), y0, y1, start.z, end.z);
+            else rect(x - .35, x + .35, y0, y1, a, b, "#9acbd2");
+          };
+          const pillars = Array.from({ length: 7 }, (_, i) => z0 + (z1 - z0) * i / 6);
+          pillars.forEach((z) => rect(x - .8, x + .8, 0, 4.1, z - .82, z + .82, "@canyon-red-brick"));
+          glass(z0 + .82, cafeteriaGlassOpening.z0);
+          glass(cafeteriaGlassOpening.z0, cafeteriaGlassOpening.z1, 2.6);
+          glass(cafeteriaGlassOpening.z1, pillars[1] - .82);
+          for (let i = 1; i < pillars.length - 1; i++) glass(pillars[i] + .82, pillars[i + 1] - .82);
           return;
         }
         const segment = (a, b) => {
-          rect(x - .35, x + .35, 0, 4.1, a, b, roomWall);
+          const interior = !room.cafeteria && !hasDoor && x !== 0 && x !== 510 && ![57, 170, 337, 402, 416, 477].includes(x);
+          if (interior && breakable) partition(0, x, a, b);
+          else rect(x - .35, x + .35, 0, 4.1, a, b, roomWall);
           if (!room.cafeteria && (hasDoor || [57, 170, 337, 402, 416, 477].includes(x))) {
             const face = x + (x === x0 ? -.35 : .35);
             facade(face - .01, face + .01, a, b, false);
@@ -266,21 +341,77 @@
         }
       } else {
         const depth = z1 - z0, width = x1 - x0;
-        if (depth > 20 && width > 20 && room.name !== "A101") {
-          const back = door === "north" || door === "east" ? z1 - 8 : z0 + 3;
-          prop(x0 + 3, back, x0 + 3, x0 + 10, .7, .85, back, back + 4, "#9d7654");
-          prop(x1 - 3, back, x1 - 10, x1 - 3, .7, .85, back, back + 4, "#9d7654");
-          prop(x0 + 3, back, x0 + 3, x0 + 4, 0, .7, back, back + 4, "#555d60");
-          prop(x1 - 3, back, x1 - 4, x1 - 3, 0, .7, back, back + 4, "#555d60");
+        if (depth > 20 && width > 20) {
+          const midX = (x0 + x1) / 2, midZ = (z0 + z1) / 2;
+          const frontX = door === "east" ? x0 + 3 : midX;
+          const frontZ = door === "north" ? z1 - 3 : door === "south" ? z0 + 3 : midZ;
+          table(frontX, frontZ, door === "east" ? 2.5 : 5, door === "east" ? 5 : 2.5, "#765039");
+          const xs = door === "east" ? [.45, .75] : [.22, .5, .78];
+          const zs = door === "east" ? [.22, .5, .78] : door === "north" ? [.25, .53] : [.47, .75];
+          for (const xf of xs) for (const zf of zs) {
+            const x = x0 + width * xf, z = z0 + depth * zf;
+            if (room.name === "A101" && Math.hypot(x - 14, z - 88) < 6) continue;
+            table(x, z, 2.8, 2, "#c39a70");
+            chair(x + (door === "east" ? 2.6 : 0), z + (door === "north" ? -2.5 : door === "south" ? 2.5 : 0), door);
+          }
           if (door === "east") {
             prop(x0, (z0 + z1) / 2, x0 + .8, x0 + 1.4, 1.2, 2.7, z0 + 4, z1 - 4, "#e1e4dc", "#e1e4dc", true);
           } else {
             const boardZ = door === "north" ? z1 - .7 : z0 + .4;
             prop((x0 + x1) / 2, boardZ, x0 + 4, x1 - 4, 1.2, 2.7, boardZ, boardZ + .3, "#e1e4dc", "#e1e4dc", true);
           }
+          if (room.z0 === 0) {
+            for (const dx of [-1.4, 1.4]) {
+              rect(frontX + dx - .45, frontX + dx + .45, .84, 1.2, frontZ - .4, frontZ + .4, "#9acbd2", "#9acbd2", true);
+              rect(frontX + dx - .15, frontX + dx + .15, 1.2, 1.5, frontZ - .15, frontZ + .15, "#d5e8e7", "#d5e8e7", true);
+            }
+          } else if (x0 >= 337) {
+            const gx = x0 + 3, gz = door === "north" ? z1 - 4 : z0 + 4;
+            rect(gx - .7, gx + .7, 0, .12, gz - .7, gz + .7, "#66543d", "#66543d", true);
+            rect(gx - .15, gx + .15, .12, .8, gz - .15, gz + .15, "#66543d", "#66543d", true);
+            globe(gx, gz);
+            rect(x1 - .5, x1 - .4, 1.5, 2.8, midZ - 3, midZ + 3, "#70a9bd", "#70a9bd", true);
+            for (const [a, b, low, high] of [[-2.5, -1.3, 2.1, 2.55], [-1.6, -1, 1.7, 2.15],
+              [-.5, 1.5, 2.15, 2.55], [.1, .9, 1.75, 2.2], [1.8, 2.5, 1.7, 1.95]])
+              rect(x1 - .52, x1 - .5, low, high, midZ + a, midZ + b, "#b8ca8b", "#b8ca8b", true);
+          } else {
+            const flagX = x1 - .5;
+            rect(flagX - .1, flagX, 1.65, 2.75, midZ - 2, midZ + 2, "#b72630", "#b72630", true);
+            rect(flagX - .12, flagX - .1, 1.93, 2.47, midZ - 2, midZ + 2, "#f1c735", "#f1c735", true);
+            rect(flagX - .14, flagX - .12, 2.07, 2.32, midZ - .9, midZ - .5, "#a52b2b", "#a52b2b", true);
+          }
+          if (room.name !== "A101" && (x0 + z0) % 2 === 0) {
+            const sx = x1 - 2, sz = z1 - 4;
+            rect(sx - 1, sx + 1, 0, 2.1, sz - 2, sz + 2, "#63432e");
+            for (const y of [.4, .9, 1.4])
+              rect(sx - 1.05, sx - .95, y, y + .3, sz - 1.7, sz + 1.7, "#b88952", "#b88952", true);
+          } else {
+            const px = x0 >= 337 ? x1 - 2 : x0 + 2;
+            const pz = door === "south" ? z0 + 2 : z1 - 2;
+            rect(px - .6, px + .6, 0, .55, pz - .6, pz + .6, "#a55f43", "#a55f43", true);
+            rect(px - .9, px + .9, .55, 1.5, pz - .9, pz + .9, "#4f813f", "#4f813f", true);
+          }
         }
       }
     });
+    if (breakable) {
+      partitions.sort((a, b) => a.ax - b.ax || a.n - b.n || a.a0 - b.a0);
+      const merged = [];
+      partitions.forEach((part) => {
+        const prev = merged[merged.length - 1];
+        if (prev && prev.ax === part.ax && Math.abs(prev.n - part.n) < 1e-8 && part.a0 <= prev.a1 + 1e-8)
+          prev.a1 = Math.max(prev.a1, part.a1);
+        else merged.push({ ...part, thickness: .42 });
+      });
+      splitWoodPartitions(merged, (bounds.x0 + bounds.x1) / 2).forEach((part) => {
+        if (part.material === "wall") breakable(part);
+        else {
+          const h = part.thickness / 2;
+          if (part.ax === 0) box(part.n - h, part.n + h, part.y0, part.y1, part.a0, part.a1, wall);
+          else box(part.a0, part.a1, part.y0, part.y1, part.n - h, part.n + h, wall);
+        }
+      });
+    }
     [
       ...[54, 92, 130, 195, 230, 270, 300, 350, 385, 432, 466].map((x) => [x, 138.36, 140]),
       ...[220, 270, 320, 365, 405, 450, 480].map((x) => [x, 162.35, 163.99])
@@ -307,5 +438,5 @@
       }
     }
   }
-  return { point, scale, bounds, sites, spawns, rooms, openings, cafeteriaBarricades, cover, findOpening, barrier: 0, build };
+  return { point, scale, bounds, sites, spawns, rooms, openings, cafeteriaBarricades, cover, findOpening, splitWoodPartitions, barrier: 0, build };
 });

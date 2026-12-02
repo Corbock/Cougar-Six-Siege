@@ -1445,7 +1445,7 @@
         box(.05, 2.55, 0, .5, .15, 3.3, "metal"), box(.05, -2.55, 0, .5, .15, 3.3, "metal"), box(.05, 0, 1.65, .5, 5.1, .15, "metal"), box(.05, 0, -1.65, .5, 5.1, .15, "metal") ] },
       drone: { mounts: {}, parts: [] },
       "steel-bars": { mounts: {}, parts: [
-        ...[-2, -1, 0, 1, 2].map((x) => cyl("y", x * .8, 0, 0, 4.4, .15, "metal")),
+        ...[-2, -1, 0, 1, 2].map((x) => cyl("y", x * .8, 0, 0, 4.4, .15, "paint")),
         box(0, 1.7, 0, 4.2, .3, .4, "body"), box(0, -1.7, 0, 4.2, .3, .4, "body"), box(0, 0, 0, 4.2, .25, .35, "body"),
         box(-2.3, 0, 0, .3, 4, .4, "dark"), box(2.3, 0, 0, .3, 4, .4, "dark") ] },
       "paint-can": { mounts: {}, parts: [
@@ -1612,7 +1612,7 @@
       { id: "purple", name: "Purple", c: "#a765e9" }
     ];
     const paintColor = (item) => paintColors.find((color) => color.c === customOf(item).paint)?.c || paintColors[0].c;
-    const paintable = (item) => Boolean(item.dmg) || ["drone", "frag", "claymore"].includes(item.id);
+    const paintable = (item) => Boolean(item.dmg) || ["drone", "frag", "claymore", "steel-bars"].includes(item.id);
     const skins = [
       { id: "night-digital", name: "Night Digital", src: "assets/skin-night-digital.jpg" },
       { id: "tiger-stripe", name: "Tiger Stripe", src: "assets/skin-tiger-stripe.jpg" },
@@ -3201,6 +3201,7 @@
         [-29.4, -17.6, -5.9, 5.9, 17.6, 29.3].forEach((x, i) => { barricade(x, sd * 45.6, i % 2 ? "x" : "z", 4.2, i % 3 === 0 ? [1, sd] : null); barricade(x + 2.4, sd * 53.8, "x", 4.5); });
       });
       // Concession stands with outside restrooms in opposite corners
+      const fieldPartitions = [];
       const concession = (cx, cz, fx, fz) => {
         const b = (x0, x1, y0, y1, z0, z1, c, sc, nc) => box(cx + fx * x0, cx + fx * x1, y0, y1, cz + fz * z0, cz + fz * z1, c, sc, nc);
         const CREAM = BRICK, DARK = "#2a2d31", H = 3.2, T = .2;
@@ -3208,7 +3209,7 @@
         // main shop: x 0..12, z -5..5; serving window on the front (x=12), door on the -z side
         b(0, 12, 0, .1, -5, 5, CONC, null, true);
         b(0, T, 0, H, -5, 5, CREAM, BRICK);
-        b(0, 12, 0, H, 5 - T, 5, CREAM, BRICK);
+        fieldPartitions.push({ ax: 2, ta: 0, n: cz + fz * (5 - T / 2), a0: Math.min(cx, cx + fx * 12), a1: Math.max(cx, cx + fx * 12), y0: 0, y1: H, material: "wall", thickness: T });
         b(0, 5.2, 0, H, -5, -5 + T, CREAM, BRICK); b(6.8, 12, 0, H, -5, -5 + T, CREAM, BRICK); b(5.2, 6.8, 2.4, H, -5, -5 + T, RED, REDD);
         b(12 - T, 12, 0, 1.1, -5, 5, CREAM, BRICK); b(12 - T, 12, 2.3, H, -5, 5, RED, REDD);
         b(12 - T, 12, 1.1, 2.3, -5, -3, CREAM, BRICK); b(12 - T, 12, 1.1, 2.3, 3, 5, CREAM, BRICK);
@@ -3225,7 +3226,9 @@
         [[0, 6, "#4a4f55", "M"], [6, 12, "#e8b92c", "W"]].forEach(([x0, x1, sc], i) => {
           const mid = (x0 + x1) / 2;
           b(x0, x1, 0, .1, 5, 11, CONC, null, true);
-          b(x0, x0 + T, 0, H, 5, 11, CREAM, BRICK); b(x1 - T, x1, 0, H, 5, 11, CREAM, BRICK);
+          if (i === 0) b(x0, x0 + T, 0, H, 5, 11, CREAM, BRICK);
+          else fieldPartitions.push({ ax: 0, ta: 2, n: cx + fx * 6, a0: Math.min(cz + fz * 5, cz + fz * 11), a1: Math.max(cz + fz * 5, cz + fz * 11), y0: 0, y1: H, material: "wall", thickness: T });
+          if (i === 1) b(x1 - T, x1, 0, H, 5, 11, CREAM, BRICK);
           b(x0, mid - .8, 0, H, 11 - T, 11, CREAM, BRICK); b(mid + .8, x1, 0, H, 11 - T, 11, CREAM, BRICK); b(mid - .8, mid + .8, 2.4, H, 11 - T, 11, RED, REDD);
           b(mid - .5, mid + .5, 2.7, 3.1, 11, 11.06, "#f3f2ec", null, true);
           b(mid - .4, mid + .4, 2.78, 3.02, 11.06, 11.1, sc, null, true);
@@ -3264,9 +3267,19 @@
       };
       concession(-90, -38, 1, -1);
       concession(90, 38, -1, 1);
+      const fieldSections = GrandCanyon.splitWoodPartitions(fieldPartitions);
+      fieldPartitions.length = 0;
+      fieldSections.forEach((part) => {
+        if (part.material === "wall") fieldPartitions.push(part);
+        else {
+          const h = part.thickness / 2;
+          if (part.ax === 0) box(part.n - h, part.n + h, part.y0, part.y1, part.a0, part.a1, "@damaged-wood");
+          else box(part.a0, part.a1, part.y0, part.y1, part.n - h, part.n + h, "@damaged-wood");
+        }
+      });
       const fieldScene = { flat, solid, colliders };
       flat = []; solid = []; colliders = [];
-      const canyonGlass = [];
+      const canyonGlass = [], canyonPartitions = [];
       GrandCanyon.build(box, quad, flat, (x0, x1, y0, y1, z0, z1) => {
         const start = solid.length;
         box(x0, x1, y0, y1, z0, z1, "#9acbd2");
@@ -3276,7 +3289,7 @@
           [x - width / 2, 1.3, z], [x + width / 2, 1.3, z],
           [x + width / 2, 1.3 + height, z], [x - width / 2, 1.3 + height, z]
         ], uv: [[0, 1], [1, 1], [1, 0], [0, 0]] });
-      });
+      }, solid, (part) => canyonPartitions.push(part));
       GrandCanyon.cafeteriaBarricades.forEach(({ x, z, along, length, corner }) => {
         const center = GrandCanyon.point(x, z);
         barricade(center.x, center.z, along, length, corner);
@@ -3373,6 +3386,9 @@
         "red-fabric": { file: "red-fabric.jpg", scale: [2, 2], avg: "#a62027" },
         "wood-boards": { file: "wood-boards.jpg", scale: [2.5, 2.5], avg: "#97642f" },
         "wood-plank": { file: "wood-plank.jpg", scale: [1.2, .25], avg: "#97642f" },
+        "barricade-board": { file: "barricade-board.jpg", scale: [1.2, .2], avg: "#9a6a3c" },
+        "barricade-dark": { file: "barricade-dark.jpg", scale: [1.2, .2], avg: "#6e4624" },
+        "damaged-wood": { file: "damaged-wood.jpg", scale: [4, 4], avg: "#9a704a" },
         "rusty-red-metal": { file: "rusty-red-metal.jpg", scale: [3, 3], avg: "#9a5a3a" },
         "tan-brick": { file: "tan-brick.jpg", scale: [3, 3], avg: "#d9c196" },
         "snack-bags": { file: "snack-bags.jpg", scale: [3, 3], avg: "#a02a2a" },
@@ -4147,7 +4163,7 @@
         return { ax, ta, n: p[ax], a0, a1, y0, y1 };
       }
       function barBox(b, c0, c1, r0, r1, pad = 0) {
-        const t0 = b.a0 + c0 * b.cw, t1 = b.a0 + c1 * b.cw, h = BAR_TH / 2 + pad, lo = [0, 0, 0], hi = [0, 0, 0];
+        const t0 = b.a0 + c0 * b.cw, t1 = b.a0 + c1 * b.cw, h = (b.thickness || BAR_TH) / 2 + pad, lo = [0, 0, 0], hi = [0, 0, 0];
         lo[b.ax] = b.n - h; hi[b.ax] = b.n + h; lo[b.ta] = t0; hi[b.ta] = t1; lo[1] = b.y0 + r0 * b.ch; hi[1] = b.y0 + r1 * b.ch;
         return { x0: lo[0], x1: hi[0], y0: lo[1], y1: hi[1], z0: lo[2], z1: hi[2] };
       }
@@ -4162,19 +4178,25 @@
             let e = c; while (e < b.cols && b.hp[r * b.cols + e] > 0) e++;
             const s = barBox(b, c, e, r, r + 1); s.bar = b; s.buildRow = r; b.solids.push(s);
             if (r < builtRows) colliders.push(s);
-            const shade = WOODS[(r * 2 + (c > 0 ? 1 : 0) + b.seed) % 4];
+            const shade = (r + b.seed) % 2 ? "@barricade-dark" : "@barricade-board";
             const bx = (box, color) => {
               const first = b.quads.length;
               qb(b.quads, box.x0, box.x1, box.y0, box.y1, box.z0, box.z1, color);
               for (let i = first; i < b.quads.length; i++) b.quads[i].buildRow = r;
             };
             for (let start = c; start < e;) {
-              const mark = b.paint[r * b.cols + start], color = mark?.color || shade, paintSkin = mark?.skin || null;
+              const cell = r * b.cols + start, kind = b.cells?.[cell] || 0;
+              const base = b.material && kind === 0 ? (b.material === "glass" ? "#9acbd2" : "@damaged-wood") : kind === 2 || b.steel ? "@light-grey-metal" : shade;
+              const mark = b.paint[cell], color = mark?.color || base, paintSkin = mark?.skin || null;
               let end = start + 1;
-              while (end < e && (b.paint[r * b.cols + end]?.color || shade) === color && (b.paint[r * b.cols + end]?.skin || null) === paintSkin) end++;
+              while (end < e && (b.cells?.[r * b.cols + end] || 0) === kind &&
+                (b.paint[r * b.cols + end]?.color || base) === color && (b.paint[r * b.cols + end]?.skin || null) === paintSkin) end++;
               const v = barBox(b, start, end, r, r + 1);
               const first = b.quads.length;
-              v.y0 += .012; bx(v, color);
+              if (!b.material) v.y0 += .012;
+              bx(v, color);
+              if (b.material === "glass" && kind === 0 && !mark)
+                b.quads.slice(first).forEach((quad) => { quad.glass = true; });
               if (paintSkin && typeof paintSkinById === "function") {
                 const texture = paintSkinById(paintSkin);
                 if (texture) b.quads.slice(first).forEach((quad) => {
@@ -4184,12 +4206,26 @@
               }
               start = end;
             }
-            [1, b.cols - 2].forEach((bc) => { if (bc >= c && bc < e) { const k = barBox(b, bc, bc + 1, r, r + 1, .02); k.y0 += .012; bx(k, "#4a3018"); } });
-            if (b.steel) for (let bc = c; bc < e; bc += 2) { const k = barBox(b, bc + .35, bc + .65, r, r + 1, .035); k.y0 += .012; bx(k, "#8a9096"); }
+            if (!b.material) [1, b.cols - 2].forEach((bc) => { if (bc >= c && bc < e) { const k = barBox(b, bc, bc + 1, r, r + 1, .02); k.y0 += .012; bx(k, "#4a3018"); } });
+            for (let bc = c; bc < e; bc++) {
+              const i = r * b.cols + bc;
+              if (!(b.steel || b.cells?.[i] === 2) || (bc - r + b.cols * 2) % 7 !== 0) continue;
+              const a = b.a0 + bc * b.cw, y = b.y0 + r * b.ch;
+              for (const side of [-1, 1]) {
+                const vertex = (along, height) => {
+                  const p = [0, height, 0];
+                  p[b.ax] = b.n + side * ((b.thickness || BAR_TH) / 2 + .006);
+                  p[b.ta] = along;
+                  return p;
+                };
+                b.quads.push({ pts: [vertex(a, y), vertex(a + .07, y), vertex(a + b.cw, y + b.ch),
+                  vertex(a + b.cw - .07, y + b.ch)], color: b.steelColors?.[i] || b.steelColor || "#d6dad2", buildRow: r });
+              }
+            }
             c = e;
           }
         }
-        if (!b.solids.length) barricades = barricades.filter((x) => x !== b);
+        if (!b.solids.length && !b.material) barricades = barricades.filter((x) => x !== b);
       }
       function barricadeQuads(b) {
         if (b.repairStartedAt != null) {
@@ -4316,7 +4352,48 @@
       }
       let barSeq = 0, projSeq = 0;
       const barById = (id) => barricades.find((b) => b.id === id);
-      function startBarricadeRepair(b) {
+      function wallCell(b, p) {
+        const col = Math.max(0, Math.min(b.cols - 1, Math.floor((p[b.ta] - b.a0) / b.cw)));
+        const row = Math.max(0, Math.min(b.rows - 1, Math.floor((p[1] - b.y0) / b.ch)));
+        return { col, row, index: row * b.cols + col };
+      }
+      function patchWall(b, p, steel, color) {
+        const { col, row, index } = wallCell(b, p);
+        if (steel) {
+          const group = b.material === "glass" ? b.woodGroups[index] : "wall";
+          if (b.material === "glass" && (b.cells[index] !== 1 || b.hp[index] <= 0 || group == null)) return false;
+          for (let i = 0; i < b.hp.length; i++) {
+            if (b.material === "glass" && b.woodGroups[i] !== group) continue;
+            b.cells[i] = 2; b.hp[i] = STEEL_HP; b.paint[i] = null;
+            b.steelColors[i] = color; b.steelGroups[i] = group;
+          }
+        } else {
+          const c0 = Math.max(0, Math.min(b.cols - 13, col - 6)), r0 = Math.max(0, Math.min(b.rows - 18, row - 9));
+          const group = `${c0}:${r0}`;
+          for (let r = r0; r < Math.min(b.rows, r0 + 18); r++) for (let c = c0; c < Math.min(b.cols, c0 + 13); c++) {
+            const i = r * b.cols + c;
+            b.cells[i] = 1; b.hp[i] = CELL_HP; b.paint[i] = null;
+            b.steelColors[i] = null; b.steelGroups[i] = null; b.woodGroups[i] = group;
+          }
+        }
+        b.dirty = true;
+        return true;
+      }
+      function unsteelWall(b, p) {
+        const { index: i } = wallCell(b, p), group = b.steelGroups[i];
+        if (b.cells[i] !== 2 || group == null) return false;
+        let intact = true;
+        b.steelGroups.forEach((value, index) => {
+          if (value !== group) return;
+          if (b.hp[index] < STEEL_HP) intact = false;
+          b.cells[index] = 1; b.hp[index] = Math.min(CELL_HP, b.hp[index]);
+          b.steelColors[index] = null; b.steelGroups[index] = null;
+        });
+        b.dirty = true;
+        return intact;
+      }
+      function startBarricadeRepair(b, p) {
+        if (b.material) { patchWall(b, p, false, null); return; }
         b.repairStartedAt = tNow;
         b.repairRowsDone = 0;
         b.repairCap = b.steel ? STEEL_HP : CELL_HP;
@@ -4337,17 +4414,24 @@
         }
         const b = barById(m.id);
         if (!b) return;
+        if (b.material && ["repair", "steel", "unsteel"].includes(m.op) &&
+            (!Array.isArray(m.p) || m.p.length !== 3 || !m.p.every(Number.isFinite))) return;
         if (m.op === "hit") hitBarricade(b, m.p, m.radius, m.power, m.chip, m.src, m.paint, m.paintSkin);
         else if (m.op === "repair") {
-          startBarricadeRepair(b);
+          startBarricadeRepair(b, m.p);
           if (m.from) remoteBarricadeActions.set(m.from, tNow);
         } else if (m.op === "steel") {
-          b.steel = true; b.hp.fill(STEEL_HP); b.dirty = true;
+          if (b.material) {
+            if (!patchWall(b, m.p, true, m.color)) return;
+          } else { b.steel = true; b.steelColor = m.color; b.hp.fill(STEEL_HP); b.dirty = true; }
           if (m.from) remoteBarricadeActions.set(m.from, tNow);
         } else if (m.op === "unsteel") {
-          b.steel = false;
-          b.hp = b.hp.map((health) => health > 0 ? Math.min(CELL_HP, health) : 0);
-          b.dirty = true;
+          if (b.material) unsteelWall(b, m.p);
+          else {
+            b.steel = false;
+            b.hp = b.hp.map((health) => health > 0 ? Math.min(CELL_HP, health) : 0);
+            b.dirty = true;
+          }
         }
       }
       function hitBarricade(b, p, radius, power, chip, src, paint, skin = null) {
@@ -4363,11 +4447,7 @@
           b.dirty = true;
         };
         stain(row, col);
-        if (b.steel) {
-          // reinforced panels only give way to hammer strikes, longwatch rounds and frag blasts
-          power = src === "hammer" ? 55 : src === "longwatch" ? 75 : src === "slug-v" ? 90 : src === "cougar-blade" ? 10000 : src === "frag" ? power * .6 : 0;
-          if (!power) { spawnDebris(p[0], p[1], p[2], 3, false, ["#ffd96b", "#c9ced3"], 8, .3); return; }
-        }
+        const steelPower = src === "hammer" ? 55 : src === "longwatch" ? 75 : src === "slug-v" ? 90 : src === "cougar-blade" ? 10000 : src === "frag" ? power * .6 : 0;
         const reach = radius + (chip ? .12 : 0), broken = [];
         const c0 = Math.max(0, Math.floor((tc - reach - b.a0) / b.cw)), c1 = Math.min(b.cols - 1, Math.floor((tc + reach - b.a0) / b.cw));
         const r0 = Math.max(0, Math.floor((yy - reach - b.y0) / b.ch)), r1 = Math.min(b.rows - 1, Math.floor((yy + reach - b.y0) / b.ch));
@@ -4375,7 +4455,8 @@
           const i = r * b.cols + c; if (b.hp[i] <= 0) continue;
           const dx = Math.max(b.a0 + c * b.cw - tc, 0, tc - (b.a0 + (c + 1) * b.cw)), dy = Math.max(b.y0 + r * b.ch - yy, 0, yy - (b.y0 + (r + 1) * b.ch)), d = Math.hypot(dx, dy);
           if (d > reach) continue;
-          b.hp[i] -= d <= radius ? power : power * .5;
+          const cellPower = b.steel || b.cells?.[i] === 2 ? steelPower : power;
+          b.hp[i] -= d <= radius ? cellPower : cellPower * .5;
           if (b.hp[i] <= 0) { b.hp[i] = 0; b.paint[i] = null; broken.push([r, c]); const q = [0, 0, 0]; q[b.ta] = b.a0 + (c + .5) * b.cw; q[b.ax] = b.n; spawnDebris(q[0], b.y0 + (r + .5) * b.ch, q[2], 1, radius > .1); }
         }
         if (paint) broken.forEach(([r, c]) => {
@@ -4390,7 +4471,10 @@
           const t = (b.n - o[b.ax]) / dr[b.ax];
           if (!(t > .2 && t < bt)) return;
           const a = o[b.ta] + dr[b.ta] * t, y = o[1] + dr[1] * t;
-          if (a >= b.a0 - .05 && a <= b.a1 + .05 && y >= b.y0 - .05 && y <= b.y1 + .05) { best = b; bt = t; }
+          if (a >= b.a0 - .05 && a <= b.a1 + .05 && y >= b.y0 - .05 && y <= b.y1 + .05) {
+            if (b.material && clearance(o, dr, t) < t - (b.thickness || BAR_TH) / (2 * Math.abs(dr[b.ax])) - .02) return;
+            best = b; bt = t;
+          }
         });
         return best;
       }
@@ -4399,10 +4483,13 @@
         if (barCount <= 0) return say("NO BARRICADES LEFT");
         const ex = aimedBarricade([renderCam.x, renderCam.y, renderCam.z], aimDir(), 4.2);
         if (ex) {
+          const origin = [renderCam.x, renderCam.y, renderCam.z], direction = aimDir();
+          const distance = (ex.n - origin[ex.ax]) / direction[ex.ax];
+          const point = origin.map((v, i) => v + direction[i] * distance);
           const cap = ex.steel ? STEEL_HP : CELL_HP;
-          if (ex.hp.every((v) => v >= cap)) return say("BARRICADE INTACT");
-          startBarricadeRepair(ex); barCount--;
-          barricadeActionStart = tNow; sendMatch({ type: "bar", op: "repair", id: ex.id }); return say("BARRICADE REPAIRED");
+          if (!ex.material && ex.hp.every((v) => v >= cap)) return say("BARRICADE INTACT");
+          startBarricadeRepair(ex, point); barCount--;
+          barricadeActionStart = tNow; sendMatch({ type: "bar", op: "repair", id: ex.id, p: point }); return say("BARRICADE REPAIRED");
         }
         const cp = Math.cos(cam.pitch), sp2 = Math.sin(cam.pitch), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
         const dr = [sy * cp, sp2, cy * cp], o = [renderCam.x, renderCam.y, renderCam.z];
@@ -4424,7 +4511,7 @@
       }
       function makeBarricade(fit) {
         const cols = Math.max(2, Math.round((fit.a1 - fit.a0) / CELL)), rows = Math.max(2, Math.round((fit.y1 - fit.y0) / CELL));
-        const b = Object.assign(fit, { cols, rows, cw: (fit.a1 - fit.a0) / cols, ch: (fit.y1 - fit.y0) / rows, hp: new Float32Array(cols * rows).fill(CELL_HP), paint: new Array(cols * rows).fill(null), paintExpiry: Infinity, solids: [], quads: [], dirty: true, seed: 0, buildStartedAt: fit.building ? tNow : null });
+        const b = Object.assign(fit, { cols, rows, cw: (fit.a1 - fit.a0) / cols, ch: (fit.y1 - fit.y0) / rows, hp: new Float32Array(cols * rows).fill(CELL_HP), paint: new Array(cols * rows).fill(null), cells: fit.material ? new Uint8Array(cols * rows) : null, woodGroups: fit.material ? new Array(cols * rows).fill(null) : null, steelColors: fit.material ? new Array(cols * rows).fill(null) : null, steelGroups: fit.material ? new Array(cols * rows).fill(null) : null, paintExpiry: Infinity, solids: [], quads: [], dirty: true, seed: 0, buildStartedAt: fit.building ? tNow : null });
         barricades.push(b); rebuildBarricade(b);
         return b;
       }
@@ -4435,8 +4522,10 @@
       function seedBarricades() {
         if (isCanyon()) {
           GrandCanyon.cover.forEach((fit, i) => makeBarricade({ ...fit, id: `canyon-cover-${i}` }));
+          canyonPartitions.forEach((fit, i) => makeBarricade({ ...fit, id: `canyon-wall-${i}` }));
           return;
         }
+        fieldPartitions.forEach((fit, i) => makeBarricade({ ...fit, id: `field-wall-${i}` }));
         let seedId = 0;
         const put = (ax, n, a0, a1, y0, y1) => makeBarricade({ id: `s${seedId++}`, ax, ta: ax === 0 ? 2 : 0, n, a0: Math.min(a0, a1), a1: Math.max(a0, a1), y0, y1 });
         // tent doorways
@@ -4673,13 +4762,20 @@
           const k = w.kind, p = o.map((v, i) => v + dr[i] * (tw + .01));
           reportLoudwatchImpact(p);
           const power = w.stats.dmg * k.mult * damageMul;
-          if (w.item.id === "crowbar" && wall.bar.steel) {
+          const wallCol = Math.max(0, Math.min(wall.bar.cols - 1, Math.floor((p[wall.bar.ta] - wall.bar.a0) / wall.bar.cw)));
+          const wallRow = Math.max(0, Math.min(wall.bar.rows - 1, Math.floor((p[1] - wall.bar.y0) / wall.bar.ch)));
+          const reinforced = wall.bar.steel || wall.bar.cells?.[wallRow * wall.bar.cols + wallCol] === 2;
+          if (w.item.id === "crowbar" && reinforced) {
             if (w.crowbarUses <= 0) { say("CROWBAR EDGE BROKE"); return; }
-            const intact = wall.bar.hp.every((health) => health >= STEEL_HP);
-            wall.bar.steel = false;
-            wall.bar.hp = wall.bar.hp.map((health) => health > 0 ? Math.min(CELL_HP, health) : 0);
-            wall.bar.dirty = true;
-            sendMatch({ type: "bar", op: "unsteel", id: wall.bar.id });
+            let intact;
+            if (wall.bar.material) intact = unsteelWall(wall.bar, p);
+            else {
+              intact = wall.bar.hp.every((health) => health >= STEEL_HP);
+              wall.bar.steel = false;
+              wall.bar.hp = wall.bar.hp.map((health) => health > 0 ? Math.min(CELL_HP, health) : 0);
+              wall.bar.dirty = true;
+            }
+            sendMatch({ type: "bar", op: "unsteel", id: wall.bar.id, p });
             if (intact && loadout.gadget === "steel-bars")
               charges["steel-bars"] = Math.min(4, (charges["steel-bars"] ?? weapons["steel-bars"].kind.uses) + 1);
             w.crowbarUses--;
@@ -4690,7 +4786,7 @@
           const cougarBlade = w.item.id === "cougar-blade";
           const slug = w.item.id === "slug-v";
           const hit = k.melee ? [cougarBlade ? 1.1 : .65, cougarBlade ? 10000 : 1000, false, cougarBlade ? "cougar-blade" : "hammer"] :
-            slug ? [wall.bar.steel ? .12 : .3, 90, false, "slug-v"] :
+            slug ? [reinforced ? .12 : .3, 90, false, "slug-v"] :
               k.pellets ? [.3, power * 6, false, "shotgun"] :
                 [.03, power, true, ["longwatch", "cmr", "loudwatch"].includes(w.item.id) ? "longwatch" : "bullet"];
           const paint = k.melee ? null : paintColor(w.item);
@@ -5148,8 +5244,13 @@
           if (left <= 0) return say("OUT OF STEEL BARS");
           const bar = aimedBarricade(o, dr, 3.5);
           if (!bar) return say("AIM AT A BARRICADE");
-          if (bar.steel) return say("ALREADY REINFORCED");
-          bar.steel = true; bar.hp.fill(STEEL_HP); bar.dirty = true; sendMatch({ type: "bar", op: "steel", id: bar.id });
+          if (bar.steel || (bar.material === "wall" && bar.cells.every((cell) => cell === 2))) return say("ALREADY REINFORCED");
+          const distance = (bar.n - o[bar.ax]) / dr[bar.ax];
+          const point = o.map((v, i) => v + dr[i] * distance), color = paintColor(w.item);
+          if (bar.material) {
+            if (!patchWall(bar, point, true, color)) return say(bar.cells[wallCell(bar, point).index] === 2 ? "ALREADY REINFORCED" : "AIM AT A WOOD BARRICADE");
+          } else { bar.steel = true; bar.steelColor = color; bar.hp.fill(STEEL_HP); bar.dirty = true; }
+          sendMatch({ type: "bar", op: "steel", id: bar.id, p: point, color });
           barricadeActionStart = tNow; charges[id] = left - 1; w.kick = 1; say("BARRICADE REINFORCED");
           return;
         }
@@ -6171,6 +6272,17 @@
         gl.uniform1f(al, 1); gl.depthMask(true); gl.disable(gl.BLEND);
       }
       let dynBuf;
+      const dynTexBuffers = {};
+      function drawDynamicTextures(list) {
+        const groups = packTex(list, true);
+        for (const group of groups) {
+          const buf = dynTexBuffers[group.name] || (dynTexBuffers[group.name] = gl.createBuffer());
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.bufferData(gl.ARRAY_BUFFER, group.data, gl.DYNAMIC_DRAW);
+          group.buf = buf; group.n = group.data.length / 8;
+        }
+        drawTex(groups);
+      }
       function drawDynamic(list, shade) {
         if (!list.length) return;
         const d = pack(list, shade);
@@ -6512,7 +6624,8 @@
           qb(dq, p.x - p.s, p.x + p.s, p.y - p.s, p.y + p.s, p.z - p.s, p.z + p.s, p.c);
         });
         stepProjectiles(bdt, dq);
-        drawDynamic(dq.filter((q) => !q.skin), true);
+        drawDynamic(dq.filter((q) => !q.skin && !q.glass && q.color[0] !== "@"), true);
+        drawDynamicTextures(dq.filter((q) => !q.skin && q.color[0] === "@"));
         drawSkinned(dq.filter((q) => q.skin), true);
         drawDynamic(firePatchQuads(), true);
         const paint = [];
@@ -6522,7 +6635,7 @@
         drawTornadoes();
         if (isCanyon()) {
           gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-          gl.uniform1f(u("al"), .28); drawDynamic(canyonGlass, true);
+          gl.uniform1f(u("al"), .28); drawDynamic(canyonGlass.concat(dq.filter((q) => q.glass)), true);
           gl.uniform1f(u("al"), 1); gl.depthMask(true); gl.disable(gl.BLEND);
         }
         if (barrierOn()) drawBarrier();

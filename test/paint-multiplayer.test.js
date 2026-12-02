@@ -70,6 +70,13 @@ test("paint colors and impacts synchronize, and invalid paint is rejected", asyn
   send(0, { type: "bar", op: "hit", id: "hammer", p: [0, 1, 2], radius: .65, power: 1000, src: "hammer", paint: "#32a6ef" });
   const hammerHit = await waitFor(() => messages[1].find((m) => m.type === "bar" && m.id === "hammer"), "Hammer hit was not relayed");
   assert.equal(hammerHit.paint, null);
+  send(0, { type: "bar", op: "steel", id: "wall", p: [2, 1, 3], color: "#f04c9b" });
+  const steel = await waitFor(() => messages[1].find((m) => m.type === "bar" && m.id === "wall" && m.op === "steel"), "Wall reinforcement was not relayed");
+  assert.deepEqual(steel.p, [2, 1, 3]);
+  assert.equal(steel.color, "#f04c9b");
+  send(0, { type: "bar", op: "repair", id: "wall", p: [2, 1, 3] });
+  const repair = await waitFor(() => messages[1].find((m) => m.type === "bar" && m.id === "wall" && m.op === "repair"), "Wall repair was not relayed");
+  assert.deepEqual(repair.p, [2, 1, 3]);
   send(0, { type: "throw", id: "paint-frag", kind: "frag", paint: "#f04c9b", x: 0, y: 1, z: 2, vx: 0, vy: 0, vz: 0, fuse: 1 });
   const thrown = await waitFor(() => messages[1].find((m) => m.type === "throw" && m.id === "paint-frag"), "Grenade not relayed");
   assert.equal(thrown.paint, "#f04c9b");
