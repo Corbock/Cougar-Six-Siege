@@ -24,6 +24,7 @@ test("the play menu enables every listed map for every multiplayer mode", () => 
   assert.ok(start >= 0 && end > start);
   const catalogs = vm.runInNewContext(html.slice(start, end) + "\n({ play: catalogs.PLAY, training: catalogs.TRAINING })");
   assert.deepEqual(Array.from(catalogs.play.maps, (map) => map.id), maps);
+  assert.ok(!catalogs.play.modes.some((mode) => mode.id === "ranked"), "Ranked should not be a separate playlist");
   for (const mode of catalogs.play.modes) assert.deepEqual(Array.from(mode.maps), maps, mode.id);
   const trainingDefuse = catalogs.training.modes.find((mode) => mode.id === "defuse");
   assert.ok(trainingDefuse, "Training should offer Bomb Defusal");

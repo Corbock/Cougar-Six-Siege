@@ -4,6 +4,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { WebSocketServer, WebSocket } = require("ws");
 const grandCanyon = require("./grand-canyon");
+const ranked = require("./ranked");
 
 const root = __dirname;
 const port = Number(process.env.PORT || 8000);
@@ -292,6 +293,8 @@ function applyDamage(match, attacker, target, amount) {
     target.burning = null;
     target.flamethrowerExposure = null;
     attacker.kills++;
+    const participant = match.rankedParticipants.find((entry) => entry.player === attacker);
+    if (participant) participant.kills++;
     target.deaths++;
     dropLoot(match, target);
   }
@@ -486,7 +489,39 @@ function endRound(match, winner, reason) {
   const decided = match.wins[group] >= roundsToWin;
   match.phase = decided ? "over" : "roundEnd";
   match.phaseEnd = Date.now() + (decided ? matchOverSeconds : roundEndSeconds) * 1000;
+  if (decided) settleRankedMatch(match, group);
   for (const id of match.players) sendPlayer(players.get(id), { type: "round_end", winner, wins: sideWins(match), matchWinner: decided ? winner : null, reason, phaseMs: match.phaseEnd - Date.now() });
+}
+
+function settleRankedMatch(match, winner) {
+  if (match.rankedSettled) return;
+  match.rankedSettled = true;
+  const participants = match.rankedParticipants.map(({ rankId, group, kills }) => ({ id: rankId, group, kills }));
+  if (!ranked.configured || participants.some((player) => !player.id)) {
+    for (const id of match.players) sendPlayer(players.get(id), { type: "rank_error", message: "Ranked results could not be saved: ranked storage or a player profile is unavailable." });
+    return;
+  }
+  const save = async () => {
+    try {
+      await ranked.result(match.id, winner, participants);
+      for (const participant of match.rankedParticipants) {
+        const player = [...players.values()].find((entry) => entry.rankId === participant.rankId);
+        if (!player) continue;
+        try {
+          const profile = await ranked.profile(participant.rankId, player.name);
+          sendPlayer(player, { type: "rank_result", matchId: match.id, won: participant.group === winner, profile });
+        } catch (error) {
+          console.error("Could not refresh ranked profile:", error);
+          sendPlayer(player, { type: "rank_error", message: "Match saved, but rank refresh failed. Reconnect to refresh." });
+        }
+      }
+    } catch (error) {
+      console.error("Could not save ranked match; retrying:", error);
+      for (const id of match.players) sendPlayer(players.get(id), { type: "rank_error", message: "Ranked result could not be saved. The server will retry." });
+      setTimeout(save, 10000).unref();
+    }
+  };
+  void save();
 }
 
 function checkRound(match) {
@@ -603,6 +638,7 @@ function leaveMatch(player) {
   for (const id of match.players) sendPlayer(players.get(id), { type: "player_left", playerId: player.id });
   const remaining = [...match.players].map((id) => players.get(id)).filter(Boolean);
   if (!remaining.some((member) => member.team === 1) || !remaining.some((member) => member.team === 2)) {
+    if (match.phase !== "over" && remaining.length) settleRankedMatch(match, remaining[0].group);
     finishMatch(match, "The match ended because your opponents left.");
     return;
   }
@@ -633,7 +669,7 @@ function startLobby(lobby) {
 }
 
 function createMatch(mode, teams, map) {
-  const match = { id: crypto.randomUUID(), mode, map, players: new Set(), wins: { 1: 0, 2: 0 }, round: 0, phase: "prep", phaseEnd: 0, swapped: false, liveEnd: 0, objectives: [] };
+  const match = { id: crypto.randomUUID(), mode, map, players: new Set(), rankedParticipants: [], wins: { 1: 0, 2: 0 }, round: 0, phase: "prep", phaseEnd: 0, swapped: false, liveEnd: 0, objectives: [] };
   teams.forEach((teamUnits, teamIndex) => {
     for (const unit of teamUnits) {
       unit.members.forEach((id) => {
@@ -648,6 +684,7 @@ function createMatch(mode, teams, map) {
         player.kills = 0;
         player.deaths = 0;
         match.players.add(id);
+        match.rankedParticipants.push({ player, rankId: player.rankId, group: player.group, kills: 0 });
       });
     }
   });
@@ -658,6 +695,7 @@ function createMatch(mode, teams, map) {
 function joinQueue(player, mode) {
   const party = player.partyCode && parties.get(player.partyCode);
   const members = party ? [...party.members] : [player.id];
+  if (ranked.configured && members.some((id) => !players.get(id)?.rankId)) return sendPlayer(player, { type: "error", message: "Every player must connect to ranked storage before queueing." });
   if (mode === "quick") mode = chooseQuickMatch(members.length);
   if (!(mode in playlistMaps)) return sendPlayer(player, { type: "error", message: "Choose a supported playlist." });
   if (player.matchId) return sendPlayer(player, { type: "error", message: "You are already in a match." });
@@ -809,10 +847,42 @@ function handleMessage(player, raw) {
   try { message = JSON.parse(raw); } catch { return; }
   if (!message || typeof message.type !== "string") return;
 
+  if (message.type === "rank_identify") {
+    if (player.matchId || player.queuedMode || player.rankLoading || player.rankId) return;
+    let id;
+    try { id = ranked.playerKey(message.token); }
+    catch (error) { sendPlayer(player, { type: "rank_error", message: error.message }); return; }
+    if ([...players.values()].some((other) => other !== player && (other.rankId === id || other.pendingRankId === id))) {
+      return sendPlayer(player, { type: "rank_error", message: "This ranked profile is already connected." });
+    }
+    player.rankLoading = true;
+    player.pendingRankId = id;
+    ranked.profile(id, player.name).then((profile) => {
+      player.rankId = id;
+      sendPlayer(player, { type: "rank_profile", profile });
+    }).catch((error) => {
+      console.error("Could not load ranked profile:", error);
+      sendPlayer(player, { type: "rank_error", message: "Ranked profile unavailable. Check server configuration or reconnect." });
+    }).finally(() => { player.rankLoading = false; player.pendingRankId = null; });
+    return;
+  }
+  if (message.type === "leaderboard") {
+    if (!["kills", "wins", "ranked_wins"].includes(message.metric)) return;
+    ranked.leaderboard(message.metric).then((entries) => sendPlayer(player, { type: "leaderboard", metric: message.metric, entries }))
+      .catch((error) => {
+        console.error("Could not load leaderboard:", error);
+        sendPlayer(player, { type: "rank_error", message: "Leaderboard unavailable. Check server configuration or reconnect." });
+      });
+    return;
+  }
   if (message.type === "set_name") {
     player.name = String(message.name || "OPERATOR").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "OPERATOR";
     sendPlayer(player, { type: "welcome", playerId: player.id, name: player.name });
     if (player.partyCode) broadcastParty(parties.get(player.partyCode));
+    if (player.rankId) ranked.profile(player.rankId, player.name).catch((error) => {
+      console.error("Could not update ranked name:", error);
+      sendPlayer(player, { type: "rank_error", message: "Could not update your leaderboard name." });
+    });
     return;
   }
   if (message.type === "select_operator") {

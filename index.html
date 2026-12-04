@@ -106,7 +106,17 @@
     .connection { display: flex; align-items: center; gap: 8px; color: #bcc0b5; font-size: 10px; font-weight: 700; letter-spacing: 1.3px; }
     .connection::before { width: 7px; height: 7px; border-radius: 50%; background: var(--acid); box-shadow: 0 0 12px #d3ef5980; content: ""; }
     .profile-rule { width: 1px; height: 30px; background: var(--line); }
-    .rank { color: var(--acid); font: 700 18px/1 "Barlow Condensed", sans-serif; }
+    .rank-profile { display: flex; align-items: center; gap: 7px; color: #b8733e; font: 700 14px/1.2 "Barlow Condensed", sans-serif; }
+    .rank-profile small { display: block; color: #d0d1c9; font-size: 10px; }
+    .rank-shield { position: relative; width: 30px; height: 33px; flex: none; }
+    .rank-shield svg { width: 100%; height: 100%; }
+    .rank-shield span { position: absolute; inset: 8px 0 0; color: #fff; text-align: center; font: 700 10px sans-serif; }
+    .leaderboard-panel { width: min(520px, 100%); background: #171b18; border: 1px solid var(--line); padding: 22px; color: #eee; }
+    .leaderboard-tabs { display: flex; gap: 8px; margin: 18px 0; }
+    .leaderboard-tabs button { flex: 1; }
+    .leaderboard-list { margin: 0; padding: 0; list-style: none; }
+    .leaderboard-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px; border-bottom: 1px solid var(--line); }
+    .leaderboard-status { min-height: 2em; color: #bfc2b9; font-size: 12px; }
     .profile-name { width: 128px; padding: 4px 6px; border: 1px solid transparent; background: transparent; color: #e5e6df; font: 600 12px "DM Sans", sans-serif; text-align: right; outline: none; }
     .profile-name:hover { border-color: var(--line); }
     .profile-name:focus { border-color: var(--acid); background: rgba(11,13,11,.8); }
@@ -586,11 +596,15 @@
         <button class="nav-button" data-section="LOADOUT">LOADOUT</button>
         <button class="nav-button" data-section="PACKS">ARMORY</button>
         <button class="nav-button" data-section="SETTINGS">SETTINGS</button>
+        <button class="nav-button" id="leaderboard-open" type="button">LEADERBOARD</button>
       </nav>
       <div class="profile" aria-label="Player profile">
         <span class="connection">ONLINE</span>
         <span class="profile-rule" aria-hidden="true"></span>
-        <span class="rank">34</span>
+        <span class="rank-profile" id="rank-profile" aria-label="Rank unavailable">
+          <span class="rank-shield"><svg viewBox="0 0 100 110" aria-hidden="true"><path d="M50 3 91 18v29c0 26-16 44-41 60C25 91 9 73 9 47V18z" fill="currentColor" stroke="rgba(255,255,255,0.9)" stroke-width="6"></path></svg><span id="rank-mark">I</span></span>
+          <span><span id="rank-label">RANK OFFLINE</span><small id="rank-progress"></small></span>
+        </span>
         <input class="profile-name" id="profile-name" type="text" maxlength="16" spellcheck="false" autocomplete="off" aria-label="Player name (click to change)" title="Click to change your name">
       </div>
     </header>
@@ -745,6 +759,18 @@
         </div>
       </section>
     </div>
+    <div class="match-lobby" id="leaderboard" role="dialog" aria-label="Leaderboard" aria-modal="true">
+      <section class="leaderboard-panel">
+        <header class="lobby-header"><span>GLOBAL LEADERBOARD</span><button class="lobby-close" id="leaderboard-close" type="button" aria-label="Close leaderboard">×</button></header>
+        <div class="leaderboard-tabs" aria-label="Leaderboard category">
+          <button class="lobby-button chosen" type="button" data-leaderboard-metric="kills">KILLS</button>
+          <button class="lobby-button" type="button" data-leaderboard-metric="wins">WINS</button>
+          <button class="lobby-button" type="button" data-leaderboard-metric="ranked_wins">RANKED WINS</button>
+        </div>
+        <p class="leaderboard-status" id="leaderboard-status" role="status">Connecting to leaderboard...</p>
+        <ol class="leaderboard-list" id="leaderboard-list"></ol>
+      </section>
+    </div>
     <div class="match-lobby" id="match-lobby" role="dialog" aria-label="Party and matchmaking" aria-modal="true">
       <div class="lobby-panel">
         <header class="lobby-header"><span>COUGAR SIX / MATCHMAKING</span><button class="lobby-close" id="lobby-close" aria-label="Close matchmaking">×</button></header>
@@ -847,7 +873,6 @@
         label: "Game mode",
         modes: [
           { id: "quick", name: "Quick Match", detail: "STANDARD · 5V5", maps: multiplayerMaps },
-          { id: "ranked", name: "Ranked", detail: "COMPETITIVE · 5V5", maps: multiplayerMaps },
           { id: "defuse", name: "Bomb Defusal", detail: "ATTACK / DEFEND · 5V5", maps: multiplayerMaps },
           { id: "rescue", name: "Hostage Rescue", detail: "OBJECTIVE · 5V5", maps: multiplayerMaps },
           { id: "duel", name: "1v1 Duel", detail: "SOLO · 1V1", maps: multiplayerMaps }
@@ -891,7 +916,42 @@
       if (multiplayer.socket?.readyState === 1) multiplayer.socket.send(JSON.stringify({ type: "set_name", name }));
       showToast(`Name set to ${name}.`);
     });
-    const multiplayer = { round: null, vote: null, voteTicker: null, reconnectTimer: null, socket: null, connected: false, playerId: null, party: null, queuedMode: null, match: null, objectives: [], remotePlayers: new Map(), lastStateAt: 0, lastSnapshotAt: 0 };
+    const multiplayer = { round: null, vote: null, voteTicker: null, reconnectTimer: null, socket: null, connected: false, rankReady: false, playerId: null, party: null, queuedMode: null, match: null, objectives: [], remotePlayers: new Map(), lastStateAt: 0, lastSnapshotAt: 0 };
+    const rankTiers = [
+      ["Bronze", "#b8733e"], ["Silver", "#aab8c3"], ["Gold", "#e2b63f"],
+      ["Diamond", "#43c4dc"], ["Real", "#13c100"]
+    ];
+    let leaderboardMetric = "kills";
+    function renderRank(profile) {
+      const points = Math.max(0, Math.min(1499, profile.rank_points));
+      const division = Math.floor(points / 100);
+      const [tier, color] = rankTiers[Math.floor(division / 3)];
+      const numeral = ["I", "II", "III"][division % 3];
+      const label = `${tier} ${numeral}`;
+      const rank = document.querySelector("#rank-profile");
+      rank.style.color = color;
+      rank.setAttribute("aria-label", `${label}, ${division === 14 ? "maximum rank" : `${points % 100}% to next rank`}`);
+      rank.title = rank.getAttribute("aria-label");
+      document.querySelector("#rank-mark").textContent = numeral;
+      document.querySelector("#rank-label").textContent = label;
+      document.querySelector("#rank-progress").textContent = division === 14 ? "MAX RANK" : `${points % 100}% TO NEXT`;
+    }
+    function requestLeaderboard() {
+      document.querySelector("#leaderboard-status").textContent = "Loading leaderboard...";
+      document.querySelector("#leaderboard-list").replaceChildren();
+      if (multiplayer.connected) multiplayer.socket.send(JSON.stringify({ type: "leaderboard", metric: leaderboardMetric }));
+      else connectMultiplayer();
+    }
+    document.querySelector("#leaderboard-open").addEventListener("click", () => {
+      document.querySelector("#leaderboard").classList.add("open");
+      requestLeaderboard();
+    });
+    document.querySelector("#leaderboard-close").addEventListener("click", () => document.querySelector("#leaderboard").classList.remove("open"));
+    document.querySelectorAll("[data-leaderboard-metric]").forEach((button) => button.addEventListener("click", () => {
+      leaderboardMetric = button.dataset.leaderboardMetric;
+      document.querySelectorAll("[data-leaderboard-metric]").forEach((tab) => tab.classList.toggle("chosen", tab === button));
+      requestLeaderboard();
+    }));
     const lobby = {
       el: document.querySelector("#match-lobby"),
       status: document.querySelector("#queue-status"),
@@ -943,7 +1003,7 @@
         lobby.members.append(row);
       });
       const playlist = selection.PLAY.mode;
-      const note = playlist.id === "quick" ? "JOINS THE FULLEST UNRANKED LOBBY" : isDuel ? "SOLO QUEUE · FIRST TO A MATCH" : "PARTIES STAY TOGETHER · SOLO PLAYERS ARE FILLED IN";
+      const note = playlist.id === "quick" ? "JOINS THE FULLEST RANKED LOBBY" : isDuel ? "RANKED · SOLO QUEUE" : "RANKED · PARTIES STAY TOGETHER";
       document.querySelector("#queue-playlist").innerHTML = `<span>${playlist.name.toUpperCase()}</span><small>${note} · MAP DECIDED BY VOTE</small>`;
       renderVote();
       document.querySelector("#queue-size").textContent = isDuel ? "1V1 · 2 PLAYERS" : "5V5 · 10 PLAYERS";
@@ -951,7 +1011,7 @@
       document.querySelector("#leave-party").disabled = !connected || !party || Boolean(multiplayer.queuedMode) || Boolean(multiplayer.match);
       document.querySelector("#party-code-input").disabled = !connected || Boolean(party) || Boolean(multiplayer.queuedMode) || Boolean(multiplayer.match);
       document.querySelector("#join-party").disabled = !connected || Boolean(party) || Boolean(multiplayer.queuedMode) || Boolean(multiplayer.match);
-      lobby.queueAction.disabled = Boolean(multiplayer.vote) || !connected || (isDuel && partySize > 1) || (party && party.leader !== multiplayer.playerId) || Boolean(multiplayer.match);
+      lobby.queueAction.disabled = Boolean(multiplayer.vote) || !connected || !multiplayer.rankReady || (isDuel && partySize > 1) || (party && party.leader !== multiplayer.playerId) || Boolean(multiplayer.match);
       const readyButton = document.querySelector("#ready-action");
       readyButton.hidden = !multiplayer.vote;
       readyButton.textContent = multiplayer.vote?.myReady ? "READY ✓ (CLICK TO UNREADY)" : `READY (${multiplayer.vote?.ready || 0} / ${multiplayer.vote?.total || 0})`;
@@ -1018,15 +1078,57 @@
       socket.addEventListener("open", () => {
         multiplayer.connected = true;
         socket.send(JSON.stringify({ type: "set_name", name: playerName() }));
+        lobbyStatus("Connecting to ranked storage...");
+        try {
+          let token = localStorage.getItem("canyonRankToken");
+          if (!token) {
+            const bytes = crypto.getRandomValues(new Uint8Array(16));
+            const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+            token = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+            localStorage.setItem("canyonRankToken", token);
+          }
+          socket.send(JSON.stringify({ type: "rank_identify", token }));
+        } catch (error) {
+          lobbyStatus("Ranked requires browser storage and secure random numbers.", true);
+          document.querySelector("#leaderboard-status").textContent = "Ranked profile could not be created in this browser.";
+        }
+        if (document.querySelector("#leaderboard").classList.contains("open")) requestLeaderboard();
         socket.send(JSON.stringify({ type: "select_operator", operatorId: selectedOperatorId, loadout }));
         clearTimeout(multiplayer.reconnectTimer);
-        lobbyStatus("Matchmaking online. Create a party or find a match.");
         updateLobby();
       });
       socket.addEventListener("message", (event) => {
         let message;
         try { message = JSON.parse(event.data); } catch { return; }
         if (message.type === "welcome") multiplayer.playerId = message.playerId;
+        if (message.type === "rank_profile" || message.type === "rank_result") {
+          multiplayer.rankReady = true;
+          renderRank(message.profile);
+          if (message.type === "rank_result") {
+            showToast(`Rank updated: ${message.profile.rank_points} points.`);
+            if (message.won) awardMatchPack(message.matchId);
+            if (document.querySelector("#leaderboard").classList.contains("open")) requestLeaderboard();
+          } else lobbyStatus("Ranked matchmaking online. Create a party or find a match.");
+        }
+        if (message.type === "rank_error") {
+          lobbyStatus(message.message, true);
+          document.querySelector("#leaderboard-status").textContent = message.message;
+          showToast(message.message);
+        }
+        if (message.type === "leaderboard" && message.metric === leaderboardMetric) {
+          const list = document.querySelector("#leaderboard-list");
+          list.replaceChildren();
+          message.entries.forEach((entry, index) => {
+            const row = document.createElement("li");
+            const name = document.createElement("span");
+            const value = document.createElement("strong");
+            name.textContent = `${index + 1}. ${entry.name}`;
+            value.textContent = entry[leaderboardMetric];
+            row.append(name, value);
+            list.append(row);
+          });
+          document.querySelector("#leaderboard-status").textContent = message.entries.length ? "TOP 10 PLAYERS" : "No scores yet.";
+        }
         if (message.type === "online") renderOnline(message.count);
         if (message.type === "lobby_update") multiplayer.vote = { ...message, endsAt: message.startsInMs === null ? null : performance.now() + message.startsInMs };
         if (message.type === "party_update") multiplayer.party = message.code ? message : null;
@@ -1112,12 +1214,14 @@
       });
       socket.addEventListener("close", () => {
         multiplayer.connected = false;
+        multiplayer.rankReady = false;
         multiplayer.queuedMode = null;
         multiplayer.vote = null;
         renderOnline(null);
         clearTimeout(multiplayer.reconnectTimer);
         multiplayer.reconnectTimer = setTimeout(connectMultiplayer, 5000);
         updateLobby();
+        document.querySelector("#leaderboard-status").textContent = "Disconnected from leaderboard. Reconnecting...";
         if (lobby.el.classList.contains("open")) lobbyStatus("Disconnected from matchmaking. Reopen the queue to reconnect.", true);
       });
       socket.addEventListener("error", () => lobbyStatus("Could not reach the multiplayer server. When running locally, start it with npm start.", true));
@@ -6902,6 +7006,7 @@
     function openFreeplay() { openField({ practice: true, mode: selection.TRAINING.mode.id }); }
 
     setSection("PLAY");
+    connectMultiplayer();
 
     document.querySelector("#play-button").addEventListener("click", () => {
       const messages = {
