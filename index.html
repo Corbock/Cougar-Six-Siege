@@ -111,6 +111,15 @@
     .rank-shield { position: relative; width: 30px; height: 33px; flex: none; }
     .rank-shield svg { width: 100%; height: 100%; }
     .rank-shield span { position: absolute; inset: 8px 0 0; color: #fff; text-align: center; font: 700 10px sans-serif; }
+    .rank-result { position: fixed; z-index: 25; top: max(72px, env(safe-area-inset-top)); right: 18px; width: min(320px, calc(100vw - 36px)); box-sizing: border-box; padding: 16px 18px; border-left: 3px solid var(--rank-color, #b8733e); background: rgba(15, 18, 16, .97); box-shadow: 0 8px 28px #000a; color: #f0f1eb; opacity: 0; transform: translateY(-10px); transition: opacity .25s, transform .25s; pointer-events: none; }
+    .rank-result.visible { opacity: 1; transform: translateY(0); }
+    .rank-result-heading { display: flex; justify-content: space-between; gap: 12px; color: #bfc2b9; font: 700 11px/1.2 "DM Sans", sans-serif; }
+    .rank-result-delta { color: #d3ef59; }
+    .rank-result-delta.loss { color: #f18d81; }
+    .rank-result-name { display: block; margin: 10px 0 7px; color: var(--rank-color, #b8733e); font: 700 26px/1 "Barlow Condensed", sans-serif; }
+    .rank-result-track { height: 5px; background: #414740; }
+    .rank-result-fill { display: block; width: 0; height: 100%; background: var(--rank-color, #b8733e); }
+    .rank-result-points { display: block; margin-top: 7px; color: #d0d1c9; font: 600 11px/1.2 "DM Sans", sans-serif; }
     .leaderboard-panel { width: min(520px, 100%); background: #171b18; border: 1px solid var(--line); padding: 22px; color: #eee; }
     .leaderboard-tabs { display: flex; gap: 8px; margin: 18px 0; }
     .leaderboard-tabs button { flex: 1; }
@@ -805,6 +814,13 @@
         <footer class="lobby-footer"><span class="lobby-connection" id="lobby-connection">OFFLINE</span><span>PARTIES STAY ON THE SAME TEAM</span></footer>
       </div>
     </div>
+    <div class="rank-result" id="rank-result">
+      <div class="rank-result-heading"><span id="rank-result-heading">RANK UPDATE</span><span class="rank-result-delta" id="rank-result-delta"></span></div>
+      <strong class="rank-result-name" id="rank-result-name"></strong>
+      <div class="rank-result-track" aria-hidden="true"><span class="rank-result-fill" id="rank-result-fill"></span></div>
+      <span class="rank-result-points" id="rank-result-points"></span>
+    </div>
+    <span class="sr-only" id="rank-result-announcement" role="status" aria-live="polite"></span>
     <footer class="bottom-bar">
       <div class="event"><span class="event-mark">//</span><span>Capture the Safe and Free for All coming soon</span><span>·</span><span>New Paintball Skins</span></div>
       <div class="bottom-right"><span>PATCH 4.2.1</span><span>·</span><span class="social" id="online-count">OFFLINE</span></div>
@@ -921,7 +937,7 @@
       ["Bronze", "#b8733e"], ["Silver", "#aab8c3"], ["Gold", "#e2b63f"],
       ["Diamond", "#43c4dc"], ["Real", "#13c100"]
     ];
-    let leaderboardMetric = "kills";
+    let leaderboardMetric = "kills", rankPoints = null, rankRewardPoints = null, rankResultFrame = null, rankResultTimer = null;
     function renderRank(profile) {
       const points = Math.max(0, Math.min(1499, profile.rank_points));
       const division = Math.floor(points / 100);
@@ -935,6 +951,47 @@
       document.querySelector("#rank-mark").textContent = numeral;
       document.querySelector("#rank-label").textContent = label;
       document.querySelector("#rank-progress").textContent = division === 14 ? "MAX RANK" : `${points % 100}% TO NEXT`;
+    }
+    function showRankResult(previousPoints, newPoints) {
+      const result = document.querySelector("#rank-result");
+      const heading = document.querySelector("#rank-result-heading");
+      const delta = document.querySelector("#rank-result-delta");
+      const name = document.querySelector("#rank-result-name");
+      const fill = document.querySelector("#rank-result-fill");
+      const pointsLabel = document.querySelector("#rank-result-points");
+      const target = Math.max(0, Math.min(1499, newPoints));
+      const start = previousPoints === null ? target : Math.max(0, Math.min(1499, previousPoints));
+      const difference = target - start;
+      if (rankResultFrame !== null) cancelAnimationFrame(rankResultFrame);
+      clearTimeout(rankResultTimer);
+      heading.textContent = Math.floor(target / 100) > Math.floor(start / 100) ? "RANK UP" : "RANK UPDATE";
+      delta.textContent = previousPoints === null ? "" : `${difference > 0 ? "+" : ""}${difference} RP`;
+      delta.classList.toggle("loss", difference < 0);
+      result.classList.add("visible");
+      const targetDivision = Math.floor(target / 100);
+      document.querySelector("#rank-result-announcement").textContent = `${heading.textContent}: ${rankTiers[Math.floor(targetDivision / 3)][0]} ${["I", "II", "III"][targetDivision % 3]}, ${target} rank points${previousPoints === null ? "" : `, ${delta.textContent}`}.`;
+      const paint = (points) => {
+        const division = Math.floor(points / 100);
+        const [tier, color] = rankTiers[Math.floor(division / 3)];
+        result.style.setProperty("--rank-color", color);
+        name.textContent = `${tier} ${["I", "II", "III"][division % 3]}`;
+        fill.style.width = `${division === 14 ? 100 : points % 100}%`;
+        pointsLabel.textContent = `${points} RP${division === 14 ? " / MAX RANK" : ` / ${(division + 1) * 100} RP`}`;
+      };
+      paint(start);
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || start === target) {
+        paint(target);
+        rankResultFrame = null;
+      } else {
+        const startedAt = performance.now();
+        const animate = (now) => {
+          const progress = Math.min(1, (now - startedAt) / 1800);
+          paint(Math.round(start + difference * (1 - (1 - progress) ** 3)));
+          rankResultFrame = progress < 1 ? requestAnimationFrame(animate) : null;
+        };
+        rankResultFrame = requestAnimationFrame(animate);
+      }
+      rankResultTimer = setTimeout(() => result.classList.remove("visible"), 6500);
     }
     function requestLeaderboard() {
       document.querySelector("#leaderboard-status").textContent = "Loading leaderboard...";
@@ -1105,10 +1162,13 @@
           multiplayer.rankReady = true;
           renderRank(message.profile);
           if (message.type === "rank_result") {
-            showToast(`Rank updated: ${message.profile.rank_points} points.`);
+            showRankResult(rankPoints, message.profile.rank_points);
             if (message.won) awardMatchPack(message.matchId);
             if (document.querySelector("#leaderboard").classList.contains("open")) requestLeaderboard();
           } else lobbyStatus("Ranked matchmaking online. Create a party or find a match.");
+          rankPoints = message.profile.rank_points;
+          rankRewardPoints = Math.max(message.profile.rank_points, message.profile.highest_rank_points || 0);
+          if (activeSection === "LOADOUT") renderLoadout();
         }
         if (message.type === "rank_error") {
           lobbyStatus(message.message, true);
@@ -1707,16 +1767,26 @@
     const finishes = [
       { id: "blackout", name: "Blackout", c: "#4b504a", free: true }, { id: "desert", name: "Desert", c: "#b49c68" },
       { id: "olive", name: "Olive", c: "#69783f" }, { id: "arctic", name: "Arctic", c: "#d6dad2" },
-      { id: "crimson", name: "Crimson", c: "#b04430" }, { id: "acid", name: "Acid", c: "#c4de4c" }
+      { id: "crimson", name: "Crimson", c: "#b04430" }, { id: "acid", name: "Acid", c: "#c4de4c" },
+      { id: "rank-bronze", name: "Shiny Bronze", c: "#c47c4c", rankNeed: 0 },
+      { id: "rank-silver", name: "Shiny Silver", c: "#c3d0d5", rankNeed: 300 },
+      { id: "rank-gold", name: "Shiny Gold", c: "#efc94e", rankNeed: 600 },
+      { id: "rank-diamond", name: "Diamond Glass", c: "#83e3f2", rankNeed: 900, glass: true },
+      { id: "rank-real", name: "Shiny Real", c: "#35dc56", rankNeed: 1200 }
     ];
     const paintColors = [
       { id: "standard", name: "Factory", c: "#d6dad2", free: true }, { id: "yellow", name: "Yellow", c: "#f6df35" },
       { id: "pink", name: "Pink", c: "#f04c9b" }, { id: "blue", name: "Blue", c: "#32a6ef" },
       { id: "green", name: "Green", c: "#70df45" }, { id: "orange", name: "Orange", c: "#f78a30" },
-      { id: "purple", name: "Purple", c: "#a765e9" }
+      { id: "purple", name: "Purple", c: "#a765e9" },
+      { id: "rank-bronze", name: "Shiny Bronze", c: "#c47c4c", rankNeed: 0 },
+      { id: "rank-silver", name: "Shiny Silver", c: "#c3d0d5", rankNeed: 300 },
+      { id: "rank-gold", name: "Shiny Gold", c: "#efc94e", rankNeed: 600 },
+      { id: "rank-diamond", name: "Diamond Glass", c: "#83e3f2", rankNeed: 900 },
+      { id: "rank-real", name: "Shiny Real", c: "#35dc56", rankNeed: 1200 }
     ];
     const paintColor = (item) => paintColors.find((color) => color.c === customOf(item).paint)?.c || paintColors[0].c;
-    const paintable = (item) => Boolean(item.dmg) || ["drone", "frag", "claymore", "steel-bars"].includes(item.id);
+    const paintable = (item) => Boolean(item);
     const skins = [
       { id: "night-digital", name: "Night Digital", src: "assets/skin-night-digital.jpg" },
       { id: "tiger-stripe", name: "Tiger Stripe", src: "assets/skin-tiger-stripe.jpg" },
@@ -1730,7 +1800,12 @@
       { id: "none", name: "None", need: 0 },
       { id: "cap", name: "Field Cap", need: 10 },
       { id: "beanie", name: "Beanie", need: 30 },
-      { id: "helmet", name: "Helmet", need: 50 }
+      { id: "helmet", name: "Helmet", need: 50 },
+      { id: "rank-bronze", name: "Bronze Helmet", need: 0, rankNeed: 0 },
+      { id: "rank-silver", name: "Silver Helmet", need: 0, rankNeed: 300 },
+      { id: "rank-gold", name: "Gold Helmet", need: 0, rankNeed: 600 },
+      { id: "rank-diamond", name: "Diamond Helmet", need: 0, rankNeed: 900 },
+      { id: "rank-real", name: "Real Helmet", need: 0, rankNeed: 1200 }
     ];
     const appearance = { kills: 0, hat: "none", paintSkin: "none" };
     let savedPaintSkin = "none";
@@ -1757,7 +1832,8 @@
       { id: "cougar-tag", name: "Cougar Tag", color: "#d3ef59", shape: "tag" },
       { id: "lucky-star", name: "Lucky Star", color: "#f6df35", shape: "star" },
       { id: "lucky-dice", name: "Lucky Dice", color: "#f3f2ec", shape: "dice" },
-      { id: "mini-drone", name: "Mini Drone", color: "#54c7d9", shape: "drone" }
+      { id: "mini-drone", name: "Mini Drone", color: "#54c7d9", shape: "drone" },
+      { id: "rank-emblem", name: "Rank Emblem", color: "#b8733e", shape: "rank", free: true }
     ];
     skins.forEach((skin) => { skin.img = new Image(); skin.img.onload = () => { skin.pattern = null; if (inspector.running) drawInspector(); if (activeSection === "LOADOUT" && inspectTarget === null) drawOperatorKit(); else if (activeSection === "LOADOUT" && inspectTarget === "player") drawOperatorModel(document.querySelector("#player-inspect-canvas")); }; skin.img.onerror = () => console.error(`Failed to load skin: ${skin.src}`); skin.img.src = skin.src; });
     faceSkinPhoto.onload = () => {
@@ -1786,9 +1862,9 @@
     const packPairs = [
       ...packWeapons.flatMap((item) => skins.map((skin) => skinUnlockKey(item.id, skin.id))),
       ...skins.map((skin) => playerPaintUnlockKey(skin.id)),
-      ...paintColors.filter((color) => !color.free).map((color) => `paint:${color.id}`),
-      ...finishes.filter((finish) => !finish.free).map((finish) => `finish:${finish.id}`),
-      ...keychains.filter((keychain) => keychain.id !== "none").map((keychain) => `keychain:${keychain.id}`),
+      ...paintColors.filter((color) => !color.free && color.rankNeed === undefined).map((color) => `paint:${color.id}`),
+      ...finishes.filter((finish) => !finish.free && finish.rankNeed === undefined).map((finish) => `finish:${finish.id}`),
+      ...keychains.filter((keychain) => keychain.id !== "none" && !keychain.free).map((keychain) => `keychain:${keychain.id}`),
       ...new Set(loadoutSlots.flatMap((slot) => slot.items).filter((item) => item.rarePack).map((item) => weaponRewardKey(item.id))),
       karambitRewardKey
     ];
@@ -1847,9 +1923,11 @@
       if (loadout.breaching === "karambit") loadout.breaching = "sledgehammer";
     }
     const paintSkinUnlocked = (skin) => ownedWraps.has(playerPaintUnlockKey(skin.id));
-    const paintColorUnlocked = (color) => color.free || ownedWraps.has(`paint:${color.id}`);
-    const finishUnlocked = (finish) => finish.free || ownedWraps.has(`finish:${finish.id}`);
-    const keychainUnlocked = (keychain) => keychain.id === "none" || ownedWraps.has(`keychain:${keychain.id}`);
+    const rankRewardUnlocked = (reward) => reward.rankNeed !== undefined && rankRewardPoints !== null && rankRewardPoints >= reward.rankNeed;
+    const paintColorUnlocked = (color) => color.free || ownedWraps.has(`paint:${color.id}`) || rankRewardUnlocked(color);
+    const finishUnlocked = (finish) => finish.free || ownedWraps.has(`finish:${finish.id}`) || rankRewardUnlocked(finish);
+    const keychainUnlocked = (keychain) => keychain.id === "none" || keychain.free || ownedWraps.has(`keychain:${keychain.id}`);
+    const hatUnlocked = (hat) => hat.rankNeed === undefined ? hat.need <= appearance.kills : rankRewardUnlocked(hat);
     if (skins.some((skin) => skin.id === savedPaintSkin && paintSkinUnlocked(skin))) appearance.paintSkin = savedPaintSkin;
     const skinUnlocked = (skin, id) => ownedWraps.has(id === "operator" ?
       playerPaintUnlockKey(skin.id) : skinUnlockKey(id, skin.id));
@@ -1897,9 +1975,9 @@
       const selectedSkin = skins.find((skin) => skin.id === cfg.skin);
       if (cfg.skin !== "none" && (!selectedSkin || !skinUnlocked(selectedSkin, item.id))) cfg.skin = "none";
       const selectedPaint = paintColors.find((color) => color.c === cfg.paint);
-      if (cfg.paint && (!selectedPaint || !paintColorUnlocked(selectedPaint))) cfg.paint = paintColors[0].c;
+      if (cfg.paint && (!selectedPaint || (!paintColorUnlocked(selectedPaint) && !(selectedPaint.rankNeed !== undefined && rankRewardPoints === null)))) cfg.paint = paintColors[0].c;
       const selectedFinish = finishes[cfg.finish];
-      if (!selectedFinish || !finishUnlocked(selectedFinish)) cfg.finish = 0;
+      if (!selectedFinish || (!finishUnlocked(selectedFinish) && !(selectedFinish.rankNeed !== undefined && rankRewardPoints === null))) cfg.finish = 0;
       const selectedKeychain = keychains.find((keychain) => keychain.id === cfg.keychain);
       if (!selectedKeychain || !keychainUnlocked(selectedKeychain)) cfg.keychain = "none";
       return cfg;
@@ -1971,6 +2049,12 @@
       ];
       if (charm.shape === "tag") {
         parts.push(box(x, tagY, z, .45, .55, .14, "keychain"), box(x, tagY + .12, z + .08, .23, .06, .025, "metal"));
+      } else if (charm.shape === "rank") {
+        const division = Math.max(0, Math.min(14, cfg.rankDivision ?? Math.floor((rankPoints || 0) / 100)));
+        parts.push(box(x, tagY + .06, z, .48, .42, .14, "keychain"),
+          box(x, tagY - .18, z, .3, .13, .14, "keychain"),
+          ...Array.from({ length: division % 3 + 1 }, (_, index) =>
+            box(x + (index - division % 3 / 2) * .1, tagY + .04, z + .08, .045, .24, .025, "edge")));
       } else if (charm.shape === "star") {
         parts.push(box(x, tagY, z, .55, .13, .13, "keychain"), box(x, tagY, z, .13, .55, .13, "keychain"),
           box(x, tagY, z, .36, .12, .13, "keychain"), ball(x, tagY, z + .08, .12, "metal"));
@@ -1991,8 +2075,29 @@
       crowbar: "metal", lunchbox: "metal", drone: "droneBodyGray", "camera-drone": "droneBodyGray",
       medkit: "medkitWhite", "paint-can": "canBody"
     };
+    const rankFinishSurface = (itemId, material, finishIndex) => finishes[finishIndex]?.rankNeed !== undefined &&
+      (material === "body" || material === "mk18Body" || material === finishMaterialRoles[itemId]);
+    const rankPaintTargets = new Map();
+    function rankPaintSurface(itemId, material, color) {
+      if (!paintColors.some((entry) => entry.rankNeed !== undefined && entry.c === color)) return false;
+      const def = modelDefs[itemId];
+      let cached = rankPaintTargets.get(itemId);
+      if (!cached || cached.parts !== def?.parts || cached.mag !== def?.mag || cached.count !== (def?.parts?.length || 0) + (def?.mag?.length || 0)) {
+        const parts = [...(def?.parts || []), ...(def?.mag || [])];
+        const primary = finishMaterialRoles[itemId] || (parts.some((part) => part.m === "mk18Body") ? "mk18Body" : "body");
+        const target = parts.some((part) => part.m === "paint") ? "paint" :
+          parts.some((part) => part.m === "mk18Orange") ? "mk18Orange" :
+            parts.find((part) => part.m && part.m !== primary)?.m || primary;
+        cached = { parts: def?.parts, mag: def?.mag, count: parts.length, target };
+        rankPaintTargets.set(itemId, cached);
+      }
+      return material === cached.target;
+    }
+    const rankEmblemColor = (charm, division = null) => charm.id === "rank-emblem" ?
+      rankTiers[Math.floor(Math.max(0, Math.min(14, division ?? Math.floor(((typeof rankPoints === "undefined" ? 0 : rankPoints) || 0) / 100))) / 3)][1] : charm.color;
     function finishMaterialColor(itemId, material, finishIndex, hasSkin = false) {
       const finish = finishes[finishIndex] || finishes[0];
+      if (rankFinishSurface(itemId, material, finishIndex)) return finish.c;
       if (finishIndex !== 0 && material === finishMaterialRoles[itemId]) return finish.c;
       if (hasSkin) return material === "metal" ? finish.c : materials[material];
       if (material === "body" || (finishIndex !== 0 && material === "mk18Body")) return finish.c;
@@ -2352,8 +2457,8 @@
       const cfg = customOf(item);
       const skin = item.dmg ? weaponSkin(item.id, cfg.skin) : null;
       const keychain = keychains.find((entry) => entry.id === cfg.keychain);
-      const color = (m) => m === "paint" || (m === "mk18Orange" && selectedPaintSkin()) ? paintColor(item) :
-        m === "keychain" ? keychain.color : finishMaterialColor(item.id, m, cfg.finish, Boolean(skin));
+      const color = (m) => rankPaintSurface(item.id, m, paintColor(item)) || m === "paint" || (m === "mk18Orange" && selectedPaintSkin()) ? paintColor(item) :
+        m === "keychain" ? rankEmblemColor(keychain) : finishMaterialColor(item.id, m, cfg.finish, Boolean(skin));
       const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
       const rot = ([x, y, z]) => { const x1 = x * cy + z * sy, z1 = -x * sy + z * cy; return [x1, y * cp - z1 * sp, y * sp + z1 * cp]; };
       ctx.fillStyle = "rgba(0,0,0,.35)";
@@ -2368,19 +2473,21 @@
         if (n[0] * (mid[0] - c[0]) + n[1] * (mid[1] - c[1]) + n[2] * (mid[2] - c[2]) < 0) n = n.map((q) => -q);
         const nl = Math.hypot(...n) || 1;
         if (n[2] / nl <= 0) return;
-        draw.push({ v, uv: poly.uv, z: mid[2], shade: .5 + .6 * Math.max(0, (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / (nl * ll)), m: poly.m });
+        const rankFinish = rankFinishSurface(item.id, poly.m, cfg.finish);
+        const shiny = rankFinish || rankPaintSurface(item.id, poly.m, paintColor(item));
+        draw.push({ v, uv: poly.uv, z: mid[2], shade: .5 + .6 * Math.max(0, (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / (nl * ll)), m: poly.m, shiny, glass: rankFinish && finishes[cfg.finish].glass });
       });
       draw.sort((p, q) => p.z - q.z);
       ctx.lineJoin = "round"; ctx.lineWidth = .8;
       draw.forEach((d) => {
-        const hex = color(d.m), ch = [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * Math.min(1.15, d.shade)));
+        const hex = color(d.m), ch = [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * Math.min(1.3, d.shade + (d.shiny ? Math.pow(Math.max(0, d.shade - .7), 3) : 0))));
         const fill = `rgb(${ch.map((q) => Math.min(255, q)).join(",")})`;
         ctx.beginPath();
         d.v.forEach((q, i) => { const f = 36 / (36 - q[2]); const x = w / 2 + q[0] * s * f, y = h * .5 - q[1] * s * f; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
         ctx.closePath();
-        ctx.fillStyle = fill; ctx.strokeStyle = fill; ctx.fill(); ctx.stroke();
-        const surfaceSkin = (d.m === "paint" || d.m === "mk18Orange") && item.dmg ? selectedPaintSkin() :
-          (d.m === "body" || d.m === "mk18Body") ? skin : null;
+        ctx.fillStyle = fill; ctx.strokeStyle = fill; ctx.globalAlpha = d.glass ? .5 : 1; ctx.fill(); ctx.stroke(); ctx.globalAlpha = 1;
+        const surfaceSkin = (d.m === "paint" || d.m === "mk18Orange") && item.dmg && !rankPaintSurface(item.id, d.m, paintColor(item)) ? selectedPaintSkin() :
+          (d.m === "body" || d.m === "mk18Body") && !d.shiny ? skin : null;
         const sc = surfaceSkin && d.uv && affineFromUv(d.uv, d.v.map((q) => { const f = 36 / (36 - q[2]); return [w / 2 + q[0] * s * f, h * .5 - q[1] * s * f]; }));
         if (sc) {
           ctx.save();
@@ -2419,7 +2526,7 @@
       quads.forEach((quad) => {
         const points = quad.pts.map(project);
         ctx.beginPath(); points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
-        ctx.fillStyle = quad.color; ctx.fill();
+        ctx.fillStyle = quad.color; ctx.globalAlpha = quad.glass ? .5 : 1; ctx.fill(); ctx.globalAlpha = 1;
         if (quad.skin && quad.uv) {
           const matrix = affineFromUv(quad.uv, points);
           if (matrix) { ctx.save(); ctx.clip(); ctx.transform(...matrix); ctx.drawImage(quad.skin.img, 0, 0, 512, 512); ctx.restore(); }
@@ -2480,7 +2587,7 @@
       const unlockedPaintSkins = skins.filter(paintSkinUnlocked);
       box.innerHTML = `<div class="custom-group"><div class="custom-label">OPERATOR SKIN</div><div class="choices"><button class="choice selected" disabled>Base</button></div></div>
         <div class="custom-group"><div class="custom-label">HATS · ${appearance.kills} ELIMINATIONS</div><div class="choices">${hats.map((hat) =>
-          `<button class="choice" data-hat="${hat.id}"${hat.need > appearance.kills ? " disabled" : ""} aria-pressed="${hat.id === appearance.hat}">${hat.name}${hat.need > appearance.kills ? `<small>LOCKED · ${hat.need} ELIMINATIONS</small>` : ""}</button>`).join("")}</div></div>
+          `<button class="choice" data-hat="${hat.id}"${!hatUnlocked(hat) ? " disabled" : ""} aria-pressed="${hat.id === appearance.hat}">${hat.name}${!hatUnlocked(hat) ? `<small>LOCKED · ${hat.rankNeed === undefined ? `${hat.need} ELIMINATIONS` : hat.name.replace(" Helmet", " RANK")}</small>` : ""}</button>`).join("")}</div></div>
         <div class="custom-group"><div class="custom-label">OPERATOR CAMOS · ${unlockedPaintSkins.length} UNLOCKED</div><div class="choices"><button class="choice" data-paint-skin="none" aria-pressed="${appearance.paintSkin === "none"}">Individual colors</button>${unlockedPaintSkins.map((skin) =>
           `<button class="choice" data-paint-skin="${skin.id}" aria-pressed="${appearance.paintSkin === skin.id}">${skin.name}</button>`).join("")}</div><small class="skin-hint">${unlockedPaintSkins.length ? "Open packs to discover more operator camos." : "Open an Armory Pack to unlock your first operator camo."}</small></div>`;
       box.querySelectorAll("button[aria-pressed=true]").forEach((button) => button.classList.add("selected"));
@@ -2534,7 +2641,7 @@
       const unlockedKeychains = keychains.filter(keychainUnlocked);
       const wrapGroup = slot.stats ? `<div class="custom-group"><div class="custom-label">WEAPON CAMOS · ${unlockedSkins.length} UNLOCKED</div><div class="choices"><button class="choice wrap${cfg.skin === "none" ? " selected" : ""}" data-skin="none">Factory</button>${unlockedSkins.map((k) =>
         `<button class="choice wrap${cfg.skin === k.id ? " selected" : ""}" data-skin="${k.id}">${k.name}</button>`).join("")}</div><small class="skin-hint">${unlockedSkins.length ? "Open packs to discover more camos." : "Open an Armory Pack to unlock your first weapon camo."}</small></div>` : "";
-      const keychainGroup = slot.stats ? `<div class="custom-group"><div class="custom-label">WEAPON KEYCHAIN · ${unlockedKeychains.length - 1} UNLOCKED</div><div class="choices"><button class="choice keychain-choice${cfg.keychain === "none" ? " selected" : ""}" data-keychain="none" aria-pressed="${cfg.keychain === "none"}">None</button>${unlockedKeychains.filter((keychain) => keychain.id !== "none").map((keychain) =>
+      const keychainGroup = item.dmg ? `<div class="custom-group"><div class="custom-label">WEAPON KEYCHAIN · ${unlockedKeychains.length - 1} UNLOCKED</div><div class="choices"><button class="choice keychain-choice${cfg.keychain === "none" ? " selected" : ""}" data-keychain="none" aria-pressed="${cfg.keychain === "none"}">None</button>${unlockedKeychains.filter((keychain) => keychain.id !== "none").map((keychain) =>
         `<button class="choice keychain-choice${cfg.keychain === keychain.id ? " selected" : ""}" data-keychain="${keychain.id}" aria-pressed="${cfg.keychain === keychain.id}">${keychain.name}</button>`).join("")}</div><small class="skin-hint">Open packs to discover keychains.</small></div>` : "";
       const paintGroup = paintable(item) ? `<div class="custom-group"><div class="custom-label">PAINT COLOR · ${paintColors.find((color) => color.c === paintColor(item)).name.toUpperCase()}</div><div class="swatches">${unlockedPaintColors.map((color) =>
         `<button class="swatch paint-swatch${color.c === paintColor(item) ? " selected" : ""}" data-paint="${color.c}" style="background:${color.c}" title="${color.name} paint" aria-label="${color.name} paint" aria-pressed="${color.c === paintColor(item)}"></button>`).join("")}</div><small class="skin-hint">Open packs to discover more paint colors.</small></div>` : "";
@@ -3480,8 +3587,10 @@
           if (shade) {
             const [a, b, d] = q.pts, u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
             const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], m = Math.hypot(...n) || 1;
-            const f = .6 + .4 * Math.abs((n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / m);
-            c = c.map((q2) => q2 * f);
+            const light = Math.abs((n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / m);
+            const f = .6 + .4 * light;
+            const shine = q.shiny ? .5 * Math.pow(Math.min(1, light), 10) : 0;
+            c = c.map((q2) => Math.min(1, q2 * f + shine));
           } for (let i = 1; i < q.pts.length - 1; i++) [q.pts[0], q.pts[i], q.pts[i + 1]].forEach((p) => out.push(...p, ...c)); });
         return new Float32Array(out);
       };
@@ -3741,9 +3850,9 @@
       const weapons = {};
       let curSlot = "primary";
       const skinOf = (w) => weaponSkin(w.item.id, w.cfg.skin);
-      const colorOf = (w, m) => m === "paint" ||
+      const colorOf = (w, m) => rankPaintSurface(w.item.id, m, paintColor(w.item)) || m === "paint" ||
         (m === "mk18Orange" && selectedPaintSkin()) ? paintColor(w.item) :
-        m === "keychain" ? keychains.find((entry) => entry.id === w.cfg.keychain).color :
+        m === "keychain" ? rankEmblemColor(keychains.find((entry) => entry.id === w.cfg.keychain)) :
           finishMaterialColor(w.item.id, m, w.cfg.finish, Boolean(skinOf(w)));
       function buildWeapon(item) {
         const def = modelDefs[item.id], cfg = customOf(item);
@@ -3833,7 +3942,7 @@
         const pitch = state.pitch || 0, cp = Math.cos(pitch), sp = Math.sin(pitch), lean = state.lean || 0;
         const base = state.y - (state.crouched ? CROUCH_EYE : EYE);
         const charm = keychains.find((entry) => entry.id === appearance.keychain) || keychains[0];
-        const polys = [...model.polys, ...buildPolys(weaponKeychainParts({ id: itemId, dmg: true }, { keychain: charm.id }))];
+        const polys = [...model.polys, ...buildPolys(weaponKeychainParts({ id: itemId, dmg: true }, { keychain: charm.id, rankDivision: state.rankDivision }))];
         const skin = weaponSkin(itemId, appearance.skin);
         const paintSkin = typeof skins === "undefined" ? null : skins.find((entry) => entry.id === appearance.paintSkin && entry.img.complete && entry.img.naturalWidth);
         const transform = (p) => {
@@ -3846,10 +3955,12 @@
         const rotorCos = Math.cos(rotorAngle), rotorSin = Math.sin(rotorAngle);
         polys.forEach((poly) => list.push({ pts: poly.v.map((point) => transform(poly.rotor ?
           [point[0], point[1] * rotorCos - point[2] * rotorSin, point[1] * rotorSin + point[2] * rotorCos] : point)), uv: poly.uv,
-          color: poly.m === "paint" || (poly.m === "mk18Orange" && paintSkin) ? (paint || paintColors[0].c) :
-            poly.m === "keychain" ? charm.color : finishMaterialColor(itemId, poly.m, appearance.finish ?? 0, Boolean(skin)),
-          skin: poly.m === "paint" || poly.m === "mk18Orange" ? paintSkin :
-            (poly.m === "body" || poly.m === "mk18Body") ? skin : undefined }));
+          color: rankPaintSurface(itemId, poly.m, paint) || poly.m === "paint" || (poly.m === "mk18Orange" && paintSkin) ? (paint || paintColors[0].c) :
+            poly.m === "keychain" ? rankEmblemColor(charm, state.rankDivision ?? 0) : finishMaterialColor(itemId, poly.m, appearance.finish ?? 0, Boolean(skin)),
+          shiny: rankFinishSurface(itemId, poly.m, appearance.finish) || rankPaintSurface(itemId, poly.m, paint),
+          glass: rankFinishSurface(itemId, poly.m, appearance.finish) && finishes[appearance.finish].glass,
+          skin: (poly.m === "paint" || poly.m === "mk18Orange") && !rankPaintSurface(itemId, poly.m, paint) ? paintSkin :
+            (poly.m === "body" || poly.m === "mk18Body") && !rankFinishSurface(itemId, poly.m, appearance.finish) ? skin : undefined }));
       }
       function remoteEquippedItem(player) {
         const state = player.state;
@@ -3956,6 +4067,13 @@
           box(0, headY + .24, 0, .37, .16, .33, "#973e36");
         } else if (state.hat === "helmet") {
           box(0, headY + .24, 0, .39, .17, .35, "#606b55");
+        } else if (state.hat?.startsWith("rank-")) {
+          const finish = finishes.find((entry) => entry.id === state.hat && entry.rankNeed !== undefined);
+          if (finish) {
+            const start = list.length;
+            box(0, headY + .24, 0, .39, .17, .35, finish.c);
+            list.slice(start).forEach((quad) => { quad.shiny = true; quad.glass = Boolean(finish.glass); });
+          }
         }
         if (typeof faceSkin !== "undefined" && faceSkin.img?.width > 0 && faceSkin.img?.height > 0) {
           list.push({ pts: [[-.16, headY - .17, .151], [.16, headY - .17, .151],
@@ -3981,7 +4099,12 @@
           const shieldTransform = ([x, y, z]) => [lx + x * c + z * s, base + y, lz - x * s + z * c];
           const bottom = state.crouched ? .05 : .15, top = state.crouched ? 1.7 : 2.02;
           const windowBottom = state.crouched ? .9 : 1.65, windowTop = state.crouched ? 1.17 : 1.92;
-          const panel = (x0, x1, y0, y1, color) => qb(list, x0, x1, y0, y1, .52, .58, color, shieldTransform);
+          const panel = (x0, x1, y0, y1, color) => {
+            const start = list.length;
+            qb(list, x0, x1, y0, y1, .52, .58, color, shieldTransform);
+            if (typeof rankFinishSurface === "function" && rankFinishSurface("shield", "body", state.equippedFinish) && color === finishes[state.equippedFinish].c)
+              list.slice(start).forEach((quad) => { quad.shiny = true; quad.glass = Boolean(finishes[state.equippedFinish].glass); });
+          };
           const shieldColor = state.equippedFinish ? finishMaterialColor("shield", "body", state.equippedFinish) : "#414a3d";
           panel(-.65, .65, bottom, windowBottom, shieldColor);
           panel(-.65, .65, windowTop, top, shieldColor);
@@ -4008,7 +4131,9 @@
                 part.pivot[0] + x * ca - z * sa, point[1], part.pivot[2] + x * sa + z * ca
               ]);
             });
-            list.push({ pts, color: finishMaterialColor("drone", part.m, finish) });
+            const shiny = rankFinishSurface("drone", part.m, finish);
+            list.push({ pts, color: finishMaterialColor("drone", part.m, finish), shiny,
+              glass: shiny && finishes[finish].glass, shieldGlass: shiny && finishes[finish].glass });
           });
         });
       }
@@ -5789,9 +5914,11 @@
         const list = w.polys.filter((poly) => w.item.id !== "shield" || poly.m !== "glass" || poly.v.every((point) => point[0] === -.01))
           .map((poly) => ({ pts: poly.v.map((point) => place(poly.rotor ?
             [point[0], point[1] * rotorCos - point[2] * rotorSin, point[1] * rotorSin + point[2] * rotorCos] : point)), color: colorOf(w, poly.m), uv: poly.uv,
-            skin: (poly.m === "paint" || poly.m === "mk18Orange") && w.item.dmg ? selectedPaintSkin() :
-              (poly.m === "body" || poly.m === "mk18Body") ? skinOf(w) : null,
-            shieldGlass: w.item.id === "shield" && poly.m === "glass" }));
+            skin: (poly.m === "paint" || poly.m === "mk18Orange") && w.item.dmg && !(typeof rankPaintSurface === "function" && typeof paintColor === "function" && rankPaintSurface(w.item.id, poly.m, paintColor(w.item))) ? selectedPaintSkin() :
+              (poly.m === "body" || poly.m === "mk18Body") && !(typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish)) ? skinOf(w) : null,
+            shiny: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish) ||
+              typeof rankPaintSurface === "function" && typeof paintColor === "function" && rankPaintSurface(w.item.id, poly.m, paintColor(w.item)),
+            shieldGlass: w.item.id === "shield" && poly.m === "glass" || typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish) && finishes[w.cfg.finish].glass }));
         if (w.magPolys.length) {
           const removing = w.reloadEnd && reloadProgress <= .32;
           const inserting = w.reloadEnd && reloadProgress >= .48 && reloadProgress <= .78;
@@ -5805,8 +5932,11 @@
               return [p[0] + magazineOffset[0], p[1] + magazineOffset[1], p[2] + magazineOffset[2]];
             };
             w.magPolys.forEach((poly) => list.push({ pts: poly.v.map(placeMagazine), color: colorOf(w, poly.m), uv: poly.uv,
-              skin: (poly.m === "paint" || poly.m === "mk18Orange") && w.item.dmg ? selectedPaintSkin() :
-                (poly.m === "body" || poly.m === "mk18Body") ? skinOf(w) : null }));
+              skin: (poly.m === "paint" || poly.m === "mk18Orange") && w.item.dmg && !(typeof rankPaintSurface === "function" && typeof paintColor === "function" && rankPaintSurface(w.item.id, poly.m, paintColor(w.item))) ? selectedPaintSkin() :
+                (poly.m === "body" || poly.m === "mk18Body") && !(typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish)) ? skinOf(w) : null,
+              shiny: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish) ||
+                typeof rankPaintSurface === "function" && typeof paintColor === "function" && rankPaintSurface(w.item.id, poly.m, paintColor(w.item)),
+              shieldGlass: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish) && finishes[w.cfg.finish].glass }));
           }
           if (w.reloadEnd) {
             const vertices = w.magPolys.flatMap((poly) => poly.v.map(place));
@@ -6737,9 +6867,10 @@
         drawDynamic(paint.filter((q) => !q.skin), false);
         drawSkinned(paint.filter((q) => q.skin), true);
         drawTornadoes();
-        if (isCanyon()) {
+        if (isCanyon() || dq.some((quad) => quad.glass)) {
           gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-          gl.uniform1f(u("al"), .28); drawDynamic(canyonGlass.concat(dq.filter((q) => q.glass)), true);
+          if (isCanyon()) { gl.uniform1f(u("al"), .28); drawDynamic(canyonGlass.concat(dq.filter((q) => q.glass)), true); }
+          else { gl.uniform1f(u("al"), .28); drawDynamic(dq.filter((q) => q.glass), true); }
           gl.uniform1f(u("al"), 1); gl.depthMask(true); gl.disable(gl.BLEND);
         }
         if (barrierOn()) drawBarrier();

@@ -661,6 +661,32 @@ test("finish colors affect every item model without changing special factory mat
   assert.equal(sim.finishMaterialColor("karambit", "karambitBlade", 1, true), "#b49c68");
 });
 
+test("rank cosmetics render glass, helmets, and current-division emblems", () => {
+  const sim = simulation();
+  sim.finishes.push({ id: "rank-diamond", c: "#83e3f2", rankNeed: 900, glass: true });
+  sim.keychains.push({ id: "rank-emblem", shape: "rank", color: "#b8733e" });
+  sim.rankTiers = [["Bronze", "#b8733e"], ["Silver", "#aab8c3"], ["Gold", "#e2b63f"], ["Diamond", "#43c4dc"], ["Real", "#13c100"]];
+  sim.rankPoints = 605;
+  sim.paintColors.push({ id: "rank-gold", c: "#efc94e", rankNeed: 600 });
+  const state = { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary", rankDivision: 10 };
+  const weapon = [];
+  sim.worldItemQuads(weapon, "mk18", state, .28, undefined, { finish: 2, keychain: "rank-emblem" });
+  assert.ok(weapon.some((quad) => quad.color === "#83e3f2" && quad.glass && quad.shiny));
+  assert.ok(weapon.some((quad) => quad.color === "#43c4dc"), "Emblem uses the remote player's current rank");
+  const helmet = [];
+  sim.operatorMeshQuads(helmet, { operatorId: "custom", state: { ...state, hat: "rank-diamond" } }, "#ffffff");
+  assert.ok(helmet.some((quad) => quad.color === "#83e3f2" && quad.glass && quad.shiny));
+  const emblem = sim.weaponKeychainParts({ id: "mk18", dmg: 1 }, { keychain: "rank-emblem", rankDivision: 10 });
+  assert.equal(emblem.filter((part) => part.m === "edge").length, 2);
+  vm.runInNewContext(section("    const loadoutSlots = [", "    const operatorRoster =") +
+    "\nglobalThis.itemIds = [...new Set(loadoutSlots.flatMap((slot) => slot.items).map((item) => item.id))];", sim);
+  for (const id of sim.itemIds) {
+    const quads = [];
+    sim.worldItemQuads(quads, id, state, .28, "#efc94e", { finish: 0 });
+    assert.ok(quads.some((quad) => quad.color === "#efc94e" && quad.shiny), `${id} must display its rank paint`);
+  }
+});
+
 test("first-person model colors use the selected finish and preserve keychain color", () => {
   const sim = simulation();
   Object.assign(sim, { skinOf: () => null, selectedPaintSkin: () => null, paintColor: () => "#f6df35",

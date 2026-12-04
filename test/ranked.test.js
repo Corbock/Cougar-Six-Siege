@@ -5,6 +5,7 @@ const net = require("node:net");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
 const WebSocket = require("ws");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -45,8 +46,54 @@ test("rank display uses CORBALL divisions, colors and 100-point thresholds", () 
   }
 });
 
+test("match result animates actual rank points across divisions and respects reduced motion", () => {
+  const html = fs.readFileSync("index.html", "utf8");
+  const start = html.indexOf("    const rankTiers =");
+  const end = html.indexOf("    function requestLeaderboard()", start);
+  const elements = new Map();
+  const document = { querySelector(selector) {
+    if (!elements.has(selector)) elements.set(selector, {
+      style: { setProperty(name, value) { this[name] = value; } },
+      classList: { values: new Set(), add(name) { this.values.add(name); }, remove(name) { this.values.delete(name); }, toggle(name, enabled) { enabled ? this.values.add(name) : this.values.delete(name); } }
+    });
+    return elements.get(selector);
+  } };
+  let frame, reducedMotion = false;
+  const context = {
+    document, window: { matchMedia: () => ({ matches: reducedMotion }) },
+    performance: { now: () => 0 }, requestAnimationFrame: (callback) => { frame = callback; return 1; },
+    cancelAnimationFrame: () => { frame = null; }, setTimeout: () => 1, clearTimeout: () => {}
+  };
+  vm.runInNewContext(html.slice(start, end), context);
+  context.showRankResult(95, 110);
+  assert.equal(elements.get("#rank-result-heading").textContent, "RANK UP");
+  assert.equal(elements.get("#rank-result-delta").textContent, "+15 RP");
+  assert.equal(elements.get("#rank-result-name").textContent, "Bronze I");
+  frame(1800);
+  assert.equal(elements.get("#rank-result-name").textContent, "Bronze II");
+  assert.equal(elements.get("#rank-result-fill").style.width, "10%");
+  assert.equal(elements.get("#rank-result-points").textContent, "110 RP / 200 RP");
+  reducedMotion = true;
+  context.showRankResult(102, 97);
+  assert.equal(elements.get("#rank-result-name").textContent, "Bronze I");
+  assert.equal(elements.get("#rank-result-delta").textContent, "-5 RP");
+  assert.ok(elements.get("#rank-result-delta").classList.values.has("loss"));
+  context.showRankResult(1395, 1400);
+  assert.equal(elements.get("#rank-result-points").textContent, "1400 RP / MAX RANK");
+  assert.equal(elements.get("#rank-result-fill").style.width, "100%");
+  context.showRankResult(null, 50);
+  assert.equal(elements.get("#rank-result-delta").textContent, "");
+});
+
+test("ranked SQL awards 10 base points for a win", () => {
+  const sql = fs.readFileSync("supabase-ranked.sql", "utf8");
+  assert.match(sql, /change_points\s*:=\s*10\s*\+\s*greatest\(0,\s*opponent_tier\s*-\s*player_tier\)\s*\*\s*7/);
+  assert.match(sql, /highest_rank_points\s*=\s*greatest\(highest_rank_points,\s*rank_points,/);
+});
+
 test("ranked match records player kills and awards a forfeit once", async (t) => {
   const profiles = new Map(), results = [];
+  const diamondPlayer = crypto.createHash("sha256").update("00000000-0000-0000-0000-000000000000").digest("hex");
   const database = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => { body += chunk; });
@@ -54,7 +101,8 @@ test("ranked match records player kills and awards a forfeit once", async (t) =>
       const data = JSON.parse(body);
       let result;
       if (request.url.endsWith("/canyon_profile")) {
-        result = profiles.get(data.p_id) || { name: data.p_name, kills: 0, wins: 0, ranked_wins: 0, rank_points: 0 };
+        result = profiles.get(data.p_id) || { name: data.p_name, kills: 0, wins: 0, ranked_wins: 0,
+          rank_points: data.p_id === diamondPlayer ? 605 : 0, highest_rank_points: data.p_id === diamondPlayer ? 905 : 0 };
         profiles.set(data.p_id, result);
       } else if (request.url.endsWith("/canyon_match_result")) {
         results.push(data);
@@ -97,11 +145,28 @@ test("ranked match records player kills and awards a forfeit once", async (t) =>
   sockets.forEach((_, i) => { send(i, { type: "vote_map", map: "field" }); send(i, { type: "ready" }); });
   await waitFor(() => messages.every((list) => list.some((m) => m.type === "snapshot" && m.phase === "live")), "Match not live");
   const target = messages[1].find((m) => m.type === "welcome").playerId;
-  send(0, { type: "state", state: { x: 2, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary" } });
-  send(1, { type: "state", state: { x: 2, y: 1.8, z: 10, yaw: Math.PI, pitch: 0, activeSlot: "primary" } });
+  send(0, { type: "state", state: { x: 2, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary",
+    hat: "rank-diamond", equippedFinish: 9, equippedPaint: "#83e3f2", equippedKeychain: "rank-emblem" } });
+  send(1, { type: "state", state: { x: 2, y: 1.8, z: 10, yaw: Math.PI, pitch: 0, activeSlot: "primary",
+    hat: "rank-silver", equippedFinish: 7, equippedPaint: "#c3d0d5" } });
   const snapshot = await waitFor(() => messages[0].find((m) => m.type === "snapshot" &&
     m.players.find((p) => p.id === target)?.state.z === 10 &&
     m.players.find((p) => p.id !== target)?.state.x === 2), "Positions not synchronized");
+  const experienced = snapshot.players.find((player) => player.id !== target).state;
+  assert.equal(experienced.hat, "rank-diamond");
+  assert.equal(experienced.equippedFinish, 9);
+  assert.equal(experienced.equippedPaint, "#83e3f2");
+  assert.equal(experienced.equippedKeychain, "rank-emblem");
+  assert.equal(experienced.rankDivision, 6);
+  const bronze = snapshot.players.find((player) => player.id === target).state;
+  assert.equal(bronze.hat, "none");
+  assert.equal(bronze.equippedFinish, 0);
+  assert.equal(bronze.equippedPaint, "#f6df35");
+  send(0, { type: "paint", point: [2, 1, 2], normal: [0, 0, -1], size: .22, color: "#83e3f2" });
+  await waitFor(() => messages[1].some((message) => message.type === "paint" && message.color === "#83e3f2"), "Unlocked rank paint was not relayed");
+  send(1, { type: "paint", point: [2, 1, 2], normal: [0, 0, -1], size: .22, color: "#83e3f2" });
+  await sleep(100);
+  assert.equal(messages[0].some((message) => message.type === "paint" && message.color === "#83e3f2"), false);
   send(0, { type: "shoot", targetId: target, damage: 1, snapshotAt: snapshot.serverTime, direction: { x: 0, y: 0, z: 1 } });
   await waitFor(() => messages[0].find((m) => m.type === "player_damaged" && m.killerId), "Kill not recorded");
   send(1, { type: "leave_match" });

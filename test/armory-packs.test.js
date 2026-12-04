@@ -114,9 +114,9 @@ test("packs include every paint, finish, and keychain reward but exclude factory
     packWeapons: [{ id: "mk18" }],
     loadoutSlots: [],
     skins: [{ id: "digital" }],
-    paintColors: [{ id: "standard", free: true }, { id: "blue" }],
-    finishes: [{ id: "blackout", free: true }, { id: "desert" }],
-    keychains: [{ id: "none" }, { id: "tag" }]
+    paintColors: [{ id: "standard", free: true }, { id: "blue" }, { id: "rank-gold", rankNeed: 600 }],
+    finishes: [{ id: "blackout", free: true }, { id: "desert" }, { id: "rank-gold", rankNeed: 600 }],
+    keychains: [{ id: "none" }, { id: "tag" }, { id: "rank-emblem", free: true }]
   };
   const pairs = section("    const skinUnlockKey =", "    let armorySave =");
   vm.runInNewContext(`${pairs}\nglobalThis.pairs = packPairs;`, context);
@@ -294,6 +294,26 @@ test("operator camos, paint colors, finishes, and keychains require pack unlocks
   assert.deepEqual([...context.availablePaint().map(({ id }) => id)], ["standard", "blue"]);
   assert.deepEqual([...context.availableFinishes().map(({ id }) => id)], ["blackout", "desert"]);
   assert.deepEqual([...context.availableKeychains().map(({ id }) => id)], ["none", "tag"]);
+});
+
+test("rank rewards unlock at their highest reached tier and the rank emblem is free", () => {
+  const context = {
+    skins: [], ownedWraps: new Set(), appearance: { kills: 0, paintSkin: "none" }, savedPaintSkin: "none",
+    playerPaintUnlockKey: (id) => `operator:${id}`, skinUnlockKey: (weapon, id) => `${weapon}:${id}`,
+    rankRewardPoints: null
+  };
+  const helpers = section("    const paintSkinUnlocked =", "    const unlockedWeaponSkins =");
+  vm.runInNewContext(`${helpers}
+    globalThis.unlocked = (reward) => [paintColorUnlocked(reward), finishUnlocked(reward), hatUnlocked({ ...reward, need: 0 })];
+    globalThis.hasKeychain = keychainUnlocked;`, context);
+  assert.deepEqual([...context.unlocked({ id: "rank-bronze", rankNeed: 0 })], [false, false, false]);
+  context.rankRewardPoints = 599;
+  assert.deepEqual([...context.unlocked({ id: "rank-silver", rankNeed: 300 })], [true, true, true]);
+  assert.deepEqual([...context.unlocked({ id: "rank-gold", rankNeed: 600 })], [false, false, false]);
+  context.rankRewardPoints = 900;
+  assert.deepEqual([...context.unlocked({ id: "rank-diamond", rankNeed: 900 })], [true, true, true]);
+  assert.deepEqual([...context.unlocked({ id: "rank-real", rankNeed: 1200 })], [false, false, false]);
+  assert.equal(context.hasKeychain({ id: "rank-emblem", free: true }), true);
 });
 
 test("opening a pack stages the reveal and displays the unlocked camo preview", () => {

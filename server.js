@@ -58,10 +58,18 @@ const playerLoadout = (player) => player.operatorId === "custom" ? player.custom
   player.operatorLoadout || operatorKits[player.operatorId];
 const playerMaxHealth = (player) => Object.values(playerLoadout(player) || {}).includes("cougar-blade") ? 300 : 100;
 const paintColors = ["#f6df35", "#f04c9b", "#32a6ef", "#70df45", "#f78a30", "#a765e9", "#d6dad2"];
+const rankPaintColors = ["#c47c4c", "#c3d0d5", "#efc94e", "#83e3f2", "#35dc56"];
+const rankHats = ["rank-bronze", "rank-silver", "rank-gold", "rank-diamond", "rank-real"];
 const weaponSkins = new Set(["none", "night-digital", "tiger-stripe", "circuit", "ember"]);
-const weaponKeychains = new Set(["none", "cougar-tag", "lucky-star", "lucky-dice", "mini-drone"]);
-const validPaint = (color) => paintColors.includes(color) ? color : paintColors[0];
-const validFinish = (finish) => Number.isInteger(finish) && finish >= 0 && finish < 6 ? finish : 0;
+const weaponKeychains = new Set(["none", "cougar-tag", "lucky-star", "lucky-dice", "mini-drone", "rank-emblem"]);
+const rankRewardAllowed = (player, tier) => Boolean(player.rankId) && tier >= 0 && tier < 5 && (player.highestRankPoints || 0) >= tier * 300;
+const paintAllowed = (color, player) => paintColors.includes(color) || rankRewardAllowed(player, rankPaintColors.indexOf(color));
+const validPaint = (color, player) => paintAllowed(color, player) ? color : paintColors[0];
+const validFinish = (finish, player) => Number.isInteger(finish) && finish >= 0 && (finish < 6 || rankRewardAllowed(player, finish - 6)) ? finish : 0;
+const updatePlayerRank = (player, profile) => {
+  player.rankPoints = Math.max(0, Math.min(1499, Number(profile.rank_points) || 0));
+  player.highestRankPoints = Math.max(player.rankPoints, Number(profile.highest_rank_points) || 0);
+};
 const spawnXs = [-17.6, -5.9, 5.9, 17.6, 29.3];
 const spawnZ = 50.5;
 const barrierClampZ = 0.7;
@@ -509,6 +517,7 @@ function settleRankedMatch(match, winner) {
         if (!player) continue;
         try {
           const profile = await ranked.profile(participant.rankId, player.name);
+          updatePlayerRank(player, profile);
           sendPlayer(player, { type: "rank_result", matchId: match.id, won: participant.group === winner, profile });
         } catch (error) {
           console.error("Could not refresh ranked profile:", error);
@@ -859,6 +868,7 @@ function handleMessage(player, raw) {
     player.pendingRankId = id;
     ranked.profile(id, player.name).then((profile) => {
       player.rankId = id;
+      updatePlayerRank(player, profile);
       sendPlayer(player, { type: "rank_profile", profile });
     }).catch((error) => {
       console.error("Could not load ranked profile:", error);
@@ -1072,7 +1082,7 @@ function handleMessage(player, raw) {
     if (!match || match.phase === "over" || player.health <= 0 ||
         !Array.isArray(message.point) || message.point.length !== 3 || !message.point.every(Number.isFinite) ||
         !Array.isArray(message.normal) || message.normal.length !== 3 || !message.normal.every(Number.isFinite) ||
-        !paintColors.includes(message.color) || !Number.isFinite(message.size)) return;
+        !paintAllowed(message.color, player) || !Number.isFinite(message.size)) return;
     const limit = match.map === "harbor" ? 240 : 150;
     if (message.point.some((v) => Math.abs(v) > limit) || Math.abs(Math.hypot(...message.normal) - 1) > .01) return;
     const target = players.get(String(message.targetId || ""));
@@ -1220,7 +1230,7 @@ function handleMessage(player, raw) {
     const end = Number.isFinite(hit) ? hit : distance;
     const shot = { type: "drone_shot", origin: [drone.x, drone.y, drone.z],
       point: [drone.x + direction.x * end, drone.y + direction.y * end, drone.z + direction.z * end], blocked: Number.isFinite(hit),
-      paint: validPaint(player.state.dronePaint), targetId: target.id, targetAnchor: [target.state.x, target.state.y, target.state.z] };
+      paint: validPaint(player.state.dronePaint, player), targetId: target.id, targetAnchor: [target.state.x, target.state.y, target.state.z] };
     for (const id of match.players) sendPlayer(players.get(id), shot);
     if (Number.isFinite(hit)) return;
     applyDamage(match, player, target, 4);
@@ -1236,7 +1246,7 @@ function handleMessage(player, raw) {
     const id = String(message.id || "").slice(0, 48);
     if (!id || match.projectiles.has(id) || [...match.projectiles.values()].filter((entry) => entry.owner === player.id).length >= 12) return;
     const tornado = ["smoke", "toxic"].includes(message.kind) && player.operatorId === "mr-l";
-    const paint = validPaint(message.paint);
+    const paint = validPaint(message.paint, player);
     const positionLimit = match.map === "harbor" ? 240 : 150;
     const x = finite(message.x, positionLimit), y = finite(message.y, 40), z = finite(message.z, positionLimit);
     const mine = message.kind === "claymore" && message.mine === true;
@@ -1352,7 +1362,7 @@ function handleMessage(player, raw) {
     } else if (message.op === "hit") {
       if (!Array.isArray(message.p) || message.p.length !== 3 || !message.p.every(Number.isFinite)) return;
       const src = String(message.src || "").slice(0, 12);
-      const paint = src !== "hammer" && paintColors.includes(message.paint) ? message.paint : null;
+      const paint = src !== "hammer" && paintAllowed(message.paint, player) ? message.paint : null;
       relayToMatch(match, player, { type: "bar", op: "hit", id, p: message.p, radius: finite(message.radius, 5), power: finite(message.power, 5000), chip: message.chip === true, src, paint,
         paintSkin: paint && weaponSkins.has(message.paintSkin) ? message.paintSkin : "none" });
     } else if (message.op === "unsteel") {
@@ -1361,7 +1371,7 @@ function handleMessage(player, raw) {
       relayToMatch(match, player, { type: "bar", op: "unsteel", id, p });
     } else if (message.op === "repair" || message.op === "steel") {
       const p = Array.isArray(message.p) && message.p.length === 3 && message.p.every(Number.isFinite) ? message.p : null;
-      const color = paintColors.includes(message.color) ? message.color : "#d6dad2";
+      const color = paintAllowed(message.color, player) ? message.color : "#d6dad2";
       relayToMatch(match, player, { type: "bar", op: message.op, id, p, color });
     }
     return;
@@ -1436,19 +1446,20 @@ function handleMessage(player, raw) {
     const activeSlot = ["primary", "secondary", "gadget", "equipment", "breaching"].includes(state.activeSlot) ? state.activeSlot : null;
     player.state = {
       ...body,
-      equippedPaint: validPaint(state.equippedPaint),
-      sidearmPaint: validPaint(state.sidearmPaint),
-      dronePaint: validPaint(state.dronePaint),
-      hat: ["none", "cap", "beanie", "helmet"].includes(state.hat) ? state.hat : "none",
+      equippedPaint: validPaint(state.equippedPaint, player),
+      sidearmPaint: validPaint(state.sidearmPaint, player),
+      dronePaint: validPaint(state.dronePaint, player),
+      hat: ["none", "cap", "beanie", "helmet"].includes(state.hat) || rankRewardAllowed(player, rankHats.indexOf(state.hat)) ? state.hat : "none",
+      rankDivision: Math.floor((player.rankPoints || 0) / 100),
       paintSkin: weaponSkins.has(state.paintSkin) ? state.paintSkin : "none",
       equippedSkin: weaponSkins.has(state.equippedSkin) ? state.equippedSkin : "none",
       equippedKeychain: weaponKeychains.has(state.equippedKeychain) ? state.equippedKeychain : "none",
-      equippedFinish: validFinish(state.equippedFinish),
+      equippedFinish: validFinish(state.equippedFinish, player),
       sidearmSkin: weaponSkins.has(state.sidearmSkin) ? state.sidearmSkin : "none",
       sidearmKeychain: weaponKeychains.has(state.sidearmKeychain) ? state.sidearmKeychain : "none",
-      sidearmFinish: validFinish(state.sidearmFinish),
-      droneFinish: validFinish(state.droneFinish),
-      cameraDroneFinish: validFinish(state.cameraDroneFinish),
+      sidearmFinish: validFinish(state.sidearmFinish, player),
+      droneFinish: validFinish(state.droneFinish, player),
+      cameraDroneFinish: validFinish(state.cameraDroneFinish, player),
       rotorAngle: activeSlot && playerLoadout(player)[activeSlot] === "horn-chopper-2000" ? number(state.rotorAngle, Math.PI * 2) : 0,
       companions,
       droneState: !player.cameraDroneDestroyed && state.droneState && typeof state.droneState === "object" ? {

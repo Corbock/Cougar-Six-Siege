@@ -10,6 +10,8 @@ create table if not exists public.canyon_players (
 create table if not exists public.canyon_ranked_matches (
   id uuid primary key
 );
+alter table public.canyon_players add column if not exists highest_rank_points integer not null default 0;
+update public.canyon_players set highest_rank_points = greatest(highest_rank_points, rank_points);
 alter table public.canyon_players enable row level security;
 alter table public.canyon_ranked_matches enable row level security;
 
@@ -53,7 +55,7 @@ begin
       join jsonb_array_elements(p_players) e on p.id = e->>'id'
       where (e->>'group')::integer <> (entry->>'group')::integer;
     if (entry->>'group')::integer = p_winner then
-      change_points := 25 + greatest(0, opponent_tier - player_tier) * 7;
+      change_points := 10 + greatest(0, opponent_tier - player_tier) * 7;
     else
       change_points := -(5 + greatest(0, player_tier - opponent_tier) * 2);
     end if;
@@ -67,6 +69,7 @@ begin
       kills = kills + (entry->>'kills')::integer,
       wins = wins + case when (entry->>'won')::boolean then 1 else 0 end,
       ranked_wins = ranked_wins + case when (entry->>'won')::boolean then 1 else 0 end,
+      highest_rank_points = greatest(highest_rank_points, rank_points, greatest(0, least(1499, rank_points + (entry->>'change')::integer))),
       rank_points = greatest(0, least(1499, rank_points + (entry->>'change')::integer))
     where id = entry->>'id';
   end loop;
