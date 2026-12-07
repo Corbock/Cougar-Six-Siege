@@ -320,7 +320,7 @@ test("planting and defusing draws the C4 with one tapping index finger", () => {
 
 test("training bomb defusal lets one player plant and then disarm locally", () => {
   const objective = { id: "training-bomb", kind: "bomb", armed: false, actor: null, progress: 0 };
-  const keys = new Set(), context = { trainingDefuseMode: true, trainingPlayerId: "training-player",
+  const keys = new Set(), context = { trainingDefuseMode: true, zombieMode: false, trainingPlayerId: "training-player",
     currentKeybinds: { interact: "e" }, keys, multiplayer: { objectives: [objective] }, interactState: { id: null },
     practiceInteractStartedAt: 0, practiceInteractBlocked: false, tNow: 10,
     nearbyObjective: () => objective, sendMatch() {}, say() {} };
@@ -339,6 +339,40 @@ test("training bomb defusal lets one player plant and then disarm locally", () =
   keys.add("e"); context.tNow = 20; context.updateInteract();
   context.tNow = 25; context.updateInteract();
   assert.equal(objective.armed, false);
+});
+
+test("zombies use the player model with distinct walking and striking poses", () => {
+  const sim = simulation();
+  const draw = (state) => {
+    const quads = [];
+    sim.operatorMeshQuads(quads, { operatorId: "zombie", state: { x: 0, y: 1.8, z: 0, yaw: 0, zombie: true, ...state } }, "#536b44");
+    return quads;
+  };
+  const idle = draw({ walkPhase: 0, strikeAt: -Infinity });
+  const walking = draw({ walkPhase: Math.PI / 2, strikeAt: -Infinity });
+  const striking = draw({ walkPhase: 0, strikeAt: 0 });
+  assert.ok(idle.some((quad) => quad.color === "#526744"));
+  assert.ok(idle.some((quad) => quad.color === "#9baa7e"));
+  assert.ok(!idle.some((quad) => quad.skin === sim.faceSkin), "zombies should not use the normal player face");
+  assert.notDeepEqual(walking.filter((quad) => quad.color === "#292b2e"), idle.filter((quad) => quad.color === "#292b2e"));
+  assert.notDeepEqual(striking.filter((quad) => quad.color === "#9baa7e"), idle.filter((quad) => quad.color === "#9baa7e"));
+});
+
+test("crawler and shield zombies render their distinctive silhouettes and equipment", () => {
+  const sim = simulation();
+  const render = (state) => {
+    const quads = [];
+    sim.operatorMeshQuads(quads, { operatorId: "zombie", state: { x: 0, y: 1.8, z: 0, yaw: 0, zombie: true, ...state } }, "#536b44");
+    return quads;
+  };
+  const normal = render({}), crawler = render({ zombieType: "crawler" });
+  assert.ok(Math.max(...crawler.flatMap((q) => q.pts.map((p) => p[1]))) < 1);
+  assert.ok(Math.max(...normal.flatMap((q) => q.pts.map((p) => p[1]))) > 2);
+  const shield = render({ shieldActive: true });
+  assert.ok(shield.length > normal.length);
+  assert.ok(shield.some((q) => q.color === "#414a3d"));
+  const model = vm.runInNewContext('worldItemModels.get("sledgehammer")', sim);
+  assert.ok(model, "shield zombie should render a sledgehammer");
 });
 
 test("the drone uses the supplied GLB mesh for world and first-person models", () => {

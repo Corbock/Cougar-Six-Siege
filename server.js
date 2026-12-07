@@ -4,6 +4,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { WebSocketServer, WebSocket } = require("ws");
 const grandCanyon = require("./grand-canyon");
+const objectiveSites = require("./objective-sites");
 const ranked = require("./ranked");
 
 const root = __dirname;
@@ -22,7 +23,6 @@ const objectivePrepSeconds = Number(process.env.OBJECTIVE_PREP_SECONDS || 30);
 const roundLiveMs = Number(process.env.ROUND_SECONDS || 180) * 1000;
 const plantMs = 5000, removeMs = 5000, defuseMs = 25000, freeMs = 3000, followLagMs = 1200;
 const interactRange = 2.5;
-const objectiveSites = { press: { x: 0, y: 7.25, z: -55.5 }, bathroom: { x: -81, y: .12, z: -47 } };
 const roundEndSeconds = 6;
 const matchOverSeconds = 8;
 const roundsToWin = 2;

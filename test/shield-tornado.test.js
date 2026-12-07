@@ -196,10 +196,10 @@ test("compact medkit opens away from the player, shows remaining bandages, then 
 });
 
 test("full-health medkits are usable in freeplay but remain blocked in multiplayer", () => {
-  const useMedkit = ({ freeplayMode, match, round, health }) => {
+  const useMedkit = ({ freeplayMode, match, round, health, zombieMode = false }) => {
     const messages = [], sent = [], patient = health === null ? null : { health };
-    const context = { freeplayMode, multiplayer: { match, round, socket: { send: (message) => sent.push(JSON.parse(message)) } },
-      charges: { medkit: 3 }, ownEntry: () => patient, medkitActionStart: -1, tNow: 5,
+    const context = { freeplayMode, zombieMode, zombieRound: { phase: "live", health }, multiplayer: { match, round, socket: { send: (message) => sent.push(JSON.parse(message)) } },
+      charges: { medkit: 3 }, ownEntry: () => zombieMode ? null : patient, medkitActionStart: -1, tNow: 5,
       loadoutMaxHealth: () => 100,
       renderCam: { x: 0, y: 1.8, z: 0 }, aimDir: () => [0, 0, 1], say: (message) => messages.push(message) };
     vm.runInNewContext(section("      function useHeld(w)", "      const smokeFade ="), context);
@@ -227,6 +227,11 @@ test("full-health medkits are usable in freeplay but remain blocked in multiplay
   assert.equal(injured.context.charges.medkit, 2);
   assert.equal(injured.patient.health, 100);
   assert.deepEqual(injured.sent, [{ type: "heal" }]);
+
+  const zombie = useMedkit({ freeplayMode: true, match: null, health: 35, zombieMode: true });
+  assert.equal(zombie.context.zombieRound.health, 85);
+  assert.equal(zombie.context.charges.medkit, 2);
+  assert.deepEqual(zombie.sent, []);
 });
 
 test("shield retains an equipped P45 and safely handles other Custom secondaries", () => {

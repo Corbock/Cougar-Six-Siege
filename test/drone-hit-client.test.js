@@ -57,6 +57,45 @@ test("practice headshots eliminate with primaries and the magnum, but not other 
   }
 });
 
+test("shots hit zombies at their elevation rather than at ground level", () => {
+  const sim = client();
+  sim.dummies.push({ x: 0, y: 7.25, z: 10, hp: 100 });
+  sim.trace({ item: { id: "mk18" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(sim.dummies[0].hp, 100);
+  sim.cam.y = sim.renderCam.y = 9.05;
+  sim.trace({ item: { id: "mk18" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(sim.dummies[0].hp, 0);
+});
+
+test("shield zombies block frontal shots but can be hit from behind or with Longwatch", () => {
+  const sim = client();
+  sim.showShieldImpact = () => {};
+  sim.addPaint = () => {};
+  sim.paintColor = () => "#ffffff";
+  sim.appearance = {};
+  const zombie = { x: 0, y: 0, z: 10, yaw: Math.PI, hp: 100, shield: true };
+  sim.dummies.push(zombie);
+  sim.trace({ item: { id: "mk18" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(zombie.hp, 100);
+  zombie.yaw = 0;
+  sim.trace({ item: { id: "mk18" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(zombie.hp, 0);
+  zombie.hp = 100; zombie.yaw = Math.PI;
+  sim.trace({ item: { id: "longwatch" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(zombie.hp, 0);
+});
+
+test("crawler hitboxes follow the low crawling model", () => {
+  const sim = client();
+  const zombie = { x: 0, y: 0, z: 10, yaw: Math.PI, type: "crawler", hp: 50 };
+  sim.dummies.push(zombie);
+  sim.trace({ item: { id: "mk18" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(zombie.hp, 50);
+  sim.cam.y = sim.renderCam.y = .35;
+  sim.trace({ item: { id: "mk18" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(zombie.hp, 0);
+});
+
 test("barricade shots send cell paint without creating a floating splash", () => {
   const sim = client(), hits = [], splashes = [];
   sim.paintColor = () => "#32a6ef";

@@ -71,12 +71,12 @@ test("operator weapon variants persist across refreshes and operator switches", 
 
 test("each unique match victory grants and saves exactly one Armory Pack", () => {
   const context = {};
-  const award = section("    function awardMatchPack(matchId) {", "    packOpenButton.addEventListener");
+  const award = section("    function awardArmoryPack(status, notice) {", "    packOpenButton.addEventListener");
   vm.runInNewContext(`
     let packs = 0;
     const rewardedMatches = new Set();
     let saves = 0, renders = 0, notices = 0;
-    const saveArmory = () => saves++;
+    const saveArmory = () => { saves++; return true; };
     const renderArmory = () => renders++;
     const showToast = () => notices++;
     ${award}

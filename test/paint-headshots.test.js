@@ -331,7 +331,7 @@ test("holding the karambit increases movement speed by 15 percent", () => {
 test("frag and mine blasts leave larger paint splashes on nearby surfaces and targets", () => {
   for (const type of ["frag", "claymore"]) {
     const marks = [], dummy = { x: 1.5, z: 0, hp: 100 };
-    const context = { Math, dummies: [dummy], colliders: [{}], barricades: [],
+    const context = { Math, zombieMode: false, dummies: [dummy], colliders: [{}], barricades: [],
       multiplayer: { remotePlayers: new Map() },
       rayBox: (_origin, direction) => direction[0] === 1 ? 2 : Infinity,
       addPaint: (...args) => marks.push(args), hurtDummy() {}, hitBarricade() {}, spawnDebris() {} };
@@ -347,7 +347,7 @@ test("frag and mine blasts leave larger paint splashes on nearby surfaces and ta
 
 test("explosive hits on barricades stain cells instead of creating floating splashes", () => {
   const marks = [], hits = [], bar = { ax: 0, ta: 2, n: 2, a0: -1, a1: 1, y0: 0, y1: 2 };
-  const context = { Math, dummies: [], colliders: [{ bar }], barricades: [bar],
+  const context = { Math, zombieMode: false, dummies: [], colliders: [{ bar }], barricades: [bar],
     multiplayer: { remotePlayers: new Map() },
     rayBox: (_origin, direction) => direction[0] === 1 ? 2 : Infinity,
     addPaint: (...args) => marks.push(args), hurtDummy() {}, hitBarricade: (...args) => hits.push(args), spawnDebris() {} };
