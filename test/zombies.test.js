@@ -154,9 +154,10 @@ test("crawler and tank movement and tank damage differ from normal zombies", () 
   for (const [i, zombie] of g.dummies.entries()) {
     Object.assign(zombie, { x: 0, y: 0, z: i * 3, path: [{ x: 10, z: i * 3 }], pathAt: Infinity });
   }
-  Object.assign(g.cam, { x: 100, y: 1.8, z: 100 });
+  Object.assign(g.cam, { x: 1000, y: 1.8, z: 3 });
   g.updateZombies(.1);
-  assert.ok(crawler.x > normal.x && normal.x > tank.x);
+  const moved = (z, z0) => Math.hypot(z.x, z.z - z0);
+  assert.ok(moved(crawler, 3) > moved(normal, 0) && moved(normal, 0) > moved(tank, 6));
   g.dummies = [tank];
   Object.assign(g.cam, { x: 0, y: 1.8, z: 0 });
   Object.assign(tank, { x: 1, z: 0, nextAttack: 0 });
@@ -429,4 +430,42 @@ test("zombies can reach and attack a stationary player on both maps", () => {
     }
     assert.ok(g.zombieRound.health < 100, `${map} zombies never reached the player`);
   }
+});
+
+test("zombies never overlap while chasing the player", () => {
+  const g = game();
+  g.startZombieRound(1);
+  goLive(g);
+  g.colliders = [];
+  Object.assign(g.cam, { x: 0, z: 0 });
+  g.dummies.forEach((z, i) => Object.assign(z, { x: 10 + (i % 2) * .1, z: 10 + i * .05, y: 0, path: [], pathAt: 0 }));
+  let closest = Infinity;
+  for (let i = 0; i < 40; i++) {
+    g.tNow = 15 + i * .1; g.updateZombies(.1);
+    const live = g.dummies.filter((z) => z.hp > 0);
+    if (i >= 5) for (let a = 0; a < live.length; a++) for (let b = a + 1; b < live.length; b++)
+      closest = Math.min(closest, Math.hypot(live[a].x - live[b].x, live[a].z - live[b].z));
+  }
+  assert.ok(closest > .7, `zombies overlapped: ${closest}`);
+});
+
+test("normal and crawler zombies deal less barricade damage than tanks and shield zombies", () => {
+  const g = game();
+  g.startZombieRound(1);
+  goLive(g);
+  const bar = { ax: 0, ta: 2, n: 0, a0: -3, a1: 3, y0: 0, y1: 2.2 };
+  g.colliders = [{ x0: -.1, x1: .1, z0: -3, z1: 3, y0: 0, y1: 2.2, bar }];
+  g.rebuildBarricade = () => {};
+  const powers = {};
+  g.hitBarricade = (b, p, n, power) => { powers.last = power; };
+  Object.assign(g.cam, { x: 5, z: 0 });
+  const zombie = g.dummies[0];
+  g.dummies = [zombie];
+  for (const [type, shield] of [["normal", false], ["crawler", false], ["tank", false], ["normal", true]]) {
+    Object.assign(zombie, { type, shield, x: -.2, z: 0, y: 0, path: [{ x: .5, y: 0, z: 0 }], pathAt: 1e9, nextAttack: 0, hp: 100 });
+    powers.last = 0; g.tNow += 1; g.updateZombies(.1);
+    powers[type + shield] = powers.last;
+  }
+  assert.ok(powers.normalfalse < 55 && powers.crawlerfalse < 55);
+  assert.ok(powers.tankfalse > powers.normalfalse && powers.normaltrue > powers.tankfalse);
 });

@@ -4523,6 +4523,20 @@
         }
         return true;
       }
+      // Zombies are solid to each other: overlapping pairs are pushed apart unless a wall is in the way
+      function separateZombies() {
+        const gap = .8, living = dummies.filter((zombie) => zombie.hp > 0);
+        for (let i = 0; i < living.length; i++) for (let j = i + 1; j < living.length; j++) {
+          const a = living[i], b = living[j];
+          if (Math.abs(a.y - b.y) > 1.5) continue;
+          let dx = a.x - b.x, dz = a.z - b.z, distance = Math.hypot(dx, dz);
+          if (distance >= gap) continue;
+          if (distance < 1e-6) { dx = Math.cos(i * 2.4); dz = Math.sin(i * 2.4); distance = 1; }
+          const push = (gap - Math.hypot(a.x - b.x, a.z - b.z)) / 2, ux = dx / distance, uz = dz / distance;
+          if (!ZombieNavigation.obstruction(a.x + ux * push, a.z + uz * push, colliders, a.y)) { a.x += ux * push; a.z += uz * push; }
+          if (!ZombieNavigation.obstruction(b.x - ux * push, b.z - uz * push, colliders, b.y)) { b.x -= ux * push; b.z -= uz * push; }
+        }
+      }
       function updateZombies(dt) {
         if (zombieRound.phase === "roundEnd") {
           if (tNow >= zombieRound.endsAt) startZombieRound(zombieRound.number + 1);
@@ -4574,16 +4588,27 @@
             }
             continue;
           }
-          if (tNow >= zombie.pathAt && (!zombie.path.length || !zombie.pathTarget ||
-            Math.hypot(target.x - zombie.pathTarget.x, target.z - zombie.pathTarget.z, target.y - zombie.pathTarget.y) > 2)) {
-            zombie.path = zombieRound.elevated ? ZombieNavigation.elevatedPath(zombieRound.grid, zombie, target) : ZombieNavigation.path(zombieRound.grid, zombie, target);
-            zombie.pathTarget = { x: target.x, y: target.y, z: target.z };
-            zombie.pathAt = tNow + 2;
+          const direct = Math.abs(target.y - zombie.y) < .5 && zombieLineClear(zombie, target);
+          let waypoint;
+          if (direct) {
+            zombie.path = []; zombie.pathTarget = null;
+            waypoint = { x: target.x, y: zombie.y, z: target.z };
+          } else {
+            if (tNow >= zombie.pathAt && (!zombie.path.length || !zombie.pathTarget ||
+              Math.hypot(target.x - zombie.pathTarget.x, target.z - zombie.pathTarget.z, target.y - zombie.pathTarget.y) > 1.5)) {
+              zombie.path = zombieRound.elevated ? ZombieNavigation.elevatedPath(zombieRound.grid, zombie, target) : ZombieNavigation.path(zombieRound.grid, zombie, target);
+              zombie.pathTarget = { x: target.x, y: target.y, z: target.z };
+              zombie.pathAt = tNow + 1;
+            }
+            while (zombie.path.length && Math.hypot(zombie.path[0].x - zombie.x, zombie.path[0].z - zombie.z) < .02) zombie.path.shift();
+            // Cut grid corners whenever the next waypoint is already visible on the same level
+            while (!zombieRound.elevated && zombie.path.length > 1 && Math.abs((zombie.path[0].y ?? 0) - zombie.y) < .05 &&
+              Math.abs((zombie.path[1].y ?? 0) - zombie.y) < .05 && zombieLineClear(zombie, zombie.path[1])) zombie.path.shift();
+            waypoint = zombie.path[0];
           }
-          while (zombie.path.length && Math.hypot(zombie.path[0].x - zombie.x, zombie.path[0].z - zombie.z) < .02) zombie.path.shift();
-          const waypoint = zombie.path[0];
           if (!waypoint) continue;
           const dx = waypoint.x - zombie.x, dz = waypoint.z - zombie.z, length = Math.hypot(dx, dz);
+          if (length < 1e-6) continue;
           zombie.yaw = Math.atan2(dx, dz);
           const speed = zombie.type === "crawler" ? 3.75 : zombie.type === "tank" ? 1.5 : 2.5;
           const step = Math.min(length, speed * dt), nx = zombie.x + dx / length * step, nz = zombie.z + dz / length * step;
@@ -4597,10 +4622,12 @@
             const b = obstacle.bar, p = [zombie.x, zombie.y + 1, zombie.z];
             p[b.ax] = b.n;
             p[b.ta] = Math.max(b.a0, Math.min(b.a1, p[b.ta]));
-            hitBarricade(b, p, 1, zombie.shield ? 1000 : 55, false, "hammer", null);
+            const wallPower = zombie.shield ? 1000 : zombie.type === "tank" ? 55 : 20;
+            hitBarricade(b, p, 1, wallPower, false, "hammer", null);
             rebuildBarricade(b);
           } else if (!obstacle.bar || obstacle.bar.material) zombie.path = [];
         }
+        separateZombies();
       }
       // ---- Barricades: crude wooden panels fitted into openings, built from small cells that bullets chip away ----
       const BAR_TH = .12, CELL = .2, CELL_HP = 50, STEEL_HP = 150, MAX_BARS = 8;
