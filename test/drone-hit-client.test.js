@@ -67,6 +67,20 @@ test("shots hit zombies at their elevation rather than at ground level", () => {
   assert.equal(sim.dummies[0].hp, 0);
 });
 
+test("shots damage the targeted zombie-mode hostage, ignoring rescued hostages", () => {
+  const sim = client();
+  sim.zombieMode = true;
+  sim.zombieRound = { phase: "live" };
+  sim.multiplayer.objectives = [
+    { kind: "hostage", x: 0, y: 0, z: 4, alive: true, rescued: true },
+    { kind: "hostage", x: 0, y: 0, z: 8, alive: true }
+  ];
+  let hit = null;
+  sim.hurtZombieHostage = (_damage, hostage) => { hit = hostage; };
+  sim.trace({ item: { id: "mk18" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(hit, sim.multiplayer.objectives[1]);
+});
+
 test("shield zombies block frontal shots but can be hit from behind or with Longwatch", () => {
   const sim = client();
   sim.showShieldImpact = () => {};

@@ -11,7 +11,7 @@
       z + radius > c.z0 && z - radius < c.z1) || null;
   }
 
-  function createElevatedGrid(bounds, colliders) {
+  function createElevatedGrid(bounds, colliders, links = []) {
     const spacing = .4, width = Math.floor((bounds.x1 - bounds.x0) / spacing) + 1;
     const height = Math.floor((bounds.z1 - bounds.z0) / spacing) + 1;
     const buckets = Array.from({ length: width * height }, () => []);
@@ -41,11 +41,32 @@
       }
       columns[id] = column;
     }
-    return { bounds, width, height, spacing, buckets, columns, nodes, colliders };
+    // Links are two-way jumps (window vaults) between the nodes nearest to each end point
+    const extra = new Map();
+    const nodeNear = (point) => {
+      const cx = Math.round((point.x - bounds.x0) / spacing), cz = Math.round((point.z - bounds.z0) / spacing);
+      let best = null, distance = Infinity;
+      for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+        const nx = cx + dx, nz = cz + dz;
+        if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
+        for (const node of columns[nz * width + nx]) {
+          const d = Math.hypot(node.x - point.x, node.z - point.z, (node.y - point.y) * 2);
+          if (Math.abs(node.y - point.y) <= .3 && d < distance) { best = node; distance = d; }
+        }
+      }
+      return best;
+    };
+    for (const [a, b] of links) {
+      const from = nodeNear(a), to = nodeNear(b);
+      if (!from || !to) continue;
+      extra.set(from.id, (extra.get(from.id) || []).concat(to.id));
+      extra.set(to.id, (extra.get(to.id) || []).concat(from.id));
+    }
+    return { bounds, width, height, spacing, buckets, columns, nodes, colliders, extra };
   }
 
   function elevatedPath(grid, start, goal) {
-    const { bounds, width, height, spacing, buckets, columns, nodes } = grid;
+    const { bounds, width, height, spacing, buckets, columns, nodes, extra } = grid;
     function nearest(point, checkStart = false) {
       const x = Math.round((point.x - bounds.x0) / spacing), z = Math.round((point.z - bounds.z0) / spacing);
       let best = null, distance = Infinity;
@@ -73,6 +94,7 @@
     if (!first || !last) return [];
     const scores = new Float64Array(nodes.length); scores.fill(Infinity); scores[first.id] = 0;
     const previous = new Int32Array(nodes.length); previous.fill(-1);
+    const vaulted = new Uint8Array(nodes.length);
     const closed = new Uint8Array(nodes.length), heap = [];
     const heuristic = (node) => Math.abs(node.x - last.x) + Math.abs(node.z - last.z) + Math.abs(node.y - last.y);
     function push(id, priority) {
@@ -104,12 +126,18 @@
       if (closed[id]) continue;
       if (id === last.id) {
         const result = [];
-        for (let at = id; at !== first.id; at = previous[at]) result.push(nodes[at]);
+        for (let at = id; at !== first.id; at = previous[at]) result.push(vaulted[at] ? { ...nodes[at], vault: true } : nodes[at]);
         result.reverse();
         if (Math.hypot(first.x - start.x, first.z - start.z) > .15) result.unshift(first);
         return result;
       }
       closed[id] = 1;
+      for (const target of extra.get(id) || []) {
+        const score = scores[id] + 2;
+        if (closed[target] || score >= scores[target]) continue;
+        scores[target] = score; previous[target] = id; vaulted[target] = 1;
+        push(target, score + heuristic(nodes[target]));
+      }
       const x = node.column % width, z = Math.floor(node.column / width);
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
         const nx = x + dx, nz = z + dz;
@@ -135,7 +163,7 @@
           if (blocked) continue;
           const score = scores[id] + spacing * Math.hypot(dx, dz) + Math.abs(next.y - node.y) + next.cost;
           if (score >= scores[next.id]) continue;
-          scores[next.id] = score; previous[next.id] = id;
+          scores[next.id] = score; previous[next.id] = id; vaulted[next.id] = 0;
           push(next.id, score + heuristic(next));
         }
       }

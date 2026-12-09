@@ -4011,11 +4011,12 @@
           : look;
         const walk = state.zombie ? Math.sin(state.walkPhase || 0) : 0;
         const zombieStrike = state.zombie ? Math.max(0, 1 - (tNow - (state.strikeAt ?? -Infinity)) / .45) : 0;
+        const tank = state.zombie && state.zombieType === "tank", tw = tank ? 1.55 : 1, th = tank ? 1.22 : 1;
         const transform = ([x, y, z]) => {
           const lx = x * lc - y * ls, ly = x * ls + y * lc;
           const forward = state.zombieType === "crawler" ? ly * .65 - .55 : z;
           const vertical = state.zombieType === "crawler" ? .35 - z * .65 : ly;
-          return [state.x + lx * c + forward * s, base + vertical, state.z - lx * s + forward * c];
+          return [state.x + lx * tw * c + forward * tw * s, base + vertical * th, state.z - lx * tw * s + forward * tw * c];
         };
         const box = (x, y, z, w, h, d, color) => qb(list, x - w / 2, x + w / 2, y - h / 2, y + h / 2, z - d / 2, z + d / 2, color, transform);
         const crouched = state.crouched;
@@ -4087,6 +4088,13 @@
         box(0, headY + .17, -.015, .35, .12, .32, hair);
         box(-.16, headY + .08, -.005, .045, .12, .27, hair);
         box(.16, headY + .08, -.005, .045, .12, .27, hair);
+        if (tank) {
+          box(0, 1.32, 0, .85, .72, .52, shirt); box(-.47, 1.62, 0, .3, .2, .4, shirt); box(.47, 1.62, 0, .3, .2, .4, shirt);
+          const start = list.length;
+          box(0, headY + .12, 0, .5, .46, .46, "#6f7378"); box(0, headY + .38, 0, .42, .08, .38, "#8a8f94");
+          box(0, headY + .12, .24, .52, .05, .04, "#4f5358");
+          list.slice(start).forEach((quad) => { quad.shiny = true; });
+        }
         if (state.hat === "cap") {
           box(0, headY + .25, 0, .37, .1, .34, "#536648");
           box(0, headY + .2, .19, .37, .04, .2, "#536648");
@@ -4273,10 +4281,9 @@
       let practiceInteractStartedAt = 0, practiceInteractBlocked = false;
       function nearbyObjective() {
         if (zombieMode) {
-          const o = multiplayer.objectives[0];
-          return zombieRound?.phase === "live" && zombieRound.role === "attack" && !isDead() && !drone.active &&
-            o?.alive && !o.followerId && Math.hypot(cam.x - o.x, cam.z - o.z) <= 2.2 &&
-            Math.abs(cam.y - eyeHeight - o.y) <= 2.5 ? o : null;
+          if (zombieRound?.phase !== "live" || zombieRound.role !== "attack" || isDead() || drone.active) return null;
+          return multiplayer.objectives.find((o) => o.alive && !o.rescued && !o.followerId &&
+            Math.hypot(cam.x - o.x, cam.z - o.z) <= 2.2 && Math.abs(cam.y - eyeHeight - o.y) <= 2.5) || null;
         }
         if (!objectiveMatch() || (!trainingDefuseMode && multiplayer.round?.phase !== "live") || isDead() || drone.active) return null;
         const team = trainingDefuseMode ? 2 : multiplayer.match.team;
@@ -4287,10 +4294,9 @@
         const holding = keys.has(currentKeybinds.interact);
         if (zombieMode) {
           const o = nearbyObjective();
+          const previous = multiplayer.objectives.find((entry) => entry.id === interactState.id);
+          if (previous && (!holding || previous !== o)) { previous.actor = null; previous.progress = 0; }
           if (!holding || !o) {
-            if (multiplayer.objectives[0]?.kind === "hostage") {
-              multiplayer.objectives[0].actor = null; multiplayer.objectives[0].progress = 0;
-            }
             interactState.id = null;
             return;
           }
@@ -4335,6 +4341,7 @@
           if (Math.hypot(dx, dz) > 6) { v.x = o.x; v.y = o.y; v.z = o.z; }
           else { v.x += dx * .25; v.y += (o.y - v.y) * .25; v.z += dz * .25; if (Math.hypot(dx, dz) > .05) v.yaw = Math.atan2(dx, dz); }
           if (o.kind === "hostage") {
+            if (o.rescued) return;
             if (o.alive) operatorMeshQuads(list, { operatorId: "hostage", state: { x: v.x, y: v.y + EYE, z: v.z, yaw: v.yaw, pitch: 0, lean: 0, crouched: false } }, "#e8b92c");
             return;
           }
@@ -4405,6 +4412,21 @@
         refreshWeapons(); resetBarricades(); curSlot = "primary"; mouseDown = false; mouseAim = false;
         Object.values(weapons).forEach((w) => { if (!w.kind.held && !w.kind.melee) { w.ammo = w.kind.mag; w.reserve = w.kind.mag * 4; w.reloadEnd = 0; } });
       }
+      // Breaks the intact cells nearest the impact point regardless of their health
+      function breakBarricadeCells(b, p, count) {
+        const tc = p[b.ta], yy = p[1], cells = [];
+        for (let i = 0; i < b.hp.length; i++) {
+          if (b.hp[i] <= 0) continue;
+          const r = Math.floor(i / b.cols), c = i % b.cols;
+          cells.push({ i, r, c, d: Math.hypot(b.a0 + (c + .5) * b.cw - tc, b.y0 + (r + .5) * b.ch - yy) });
+        }
+        cells.sort((a, z) => a.d - z.d).slice(0, count).forEach(({ i, r, c }) => {
+          b.hp[i] = 0; b.paint[i] = null;
+          const q = [0, 0, 0]; q[b.ta] = b.a0 + (c + .5) * b.cw; q[b.ax] = b.n;
+          spawnDebris(q[0], b.y0 + (r + .5) * b.ch, q[2], 1, false);
+        });
+        b.dirty = true;
+      }
       function zombieClearPoint(point, defender) {
         const valid = (candidate) => {
           const side = isCanyon() ? candidate.x : -candidate.z;
@@ -4426,47 +4448,91 @@
         }
         throw new Error("Could not find a clear zombies spawn");
       }
-      function zombieSpawnPoints(count, defender) {
+      function zombieSpawnPoints(count, center, defender, occupants = [], minRadius = 1, enforceSide = true) {
         const bounds = isCanyon() ? GrandCanyon.bounds : { x0: -HL - 40, x1: HL + 40, z0: -ZB - 9, z1: ZB + 3 };
-        const grid = ZombieNavigation.createGrid(bounds, colliders);
-        const anchor = zombieClearPoint(isCanyon() ? { x: -10, y: 0, z: 0 } : { x: 0, y: 0, z: 12 }, false);
-        const ax = Math.round(anchor.x - bounds.x0), az = Math.round(anchor.z - bounds.z0);
-        let first = -1, nearest = Infinity;
-        for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
-          const x = ax + dx, z = az + dz;
-          if (x < 0 || x >= grid.width || z < 0 || z >= grid.height || grid.cells[z * grid.width + x] === 2) continue;
-          if (dx * dx + dz * dz < nearest) { first = z * grid.width + x; nearest = dx * dx + dz * dz; }
-        }
-        if (first < 0) throw new Error("Could not find a navigable zombies spawn area");
-        const visited = new Uint8Array(grid.cells.length), queue = [first], candidates = [];
-        visited[first] = 1;
-        for (let i = 0; i < queue.length; i++) {
-          const id = queue[i], x = id % grid.width, z = Math.floor(id / grid.width);
-          const wx = bounds.x0 + x, wz = bounds.z0 + z, side = isCanyon() ? wx : -wz;
-          if (!grid.cells[id] && (defender ? side >= BARRIER_LIMIT : side <= -BARRIER_LIMIT) &&
-              wx >= bounds.x0 + 1 && wx <= bounds.x1 - 1 && wz >= bounds.z0 + 1 && wz <= bounds.z1 - 1)
-            candidates.push({ x: wx, y: 0, z: wz });
-          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-            const nx = x + dx, nz = z + dz, next = nz * grid.width + nx;
-            if (nx < 0 || nx >= grid.width || nz < 0 || nz >= grid.height || visited[next] || grid.cells[next] === 2) continue;
-            visited[next] = 1; queue.push(next);
+        const points = [];
+        for (let radius = minRadius; radius <= 45; radius += 1) {
+          const samples = Math.max(12, Math.ceil(radius * Math.PI * 2));
+          for (let i = 0; i < samples; i++) {
+            const angle = i * Math.PI * 2 / samples;
+            const x = center.x + Math.cos(angle) * radius, z = center.z + Math.sin(angle) * radius;
+            const side = isCanyon() ? x : -z;
+            if (x < bounds.x0 + 1 || x > bounds.x1 - 1 || z < bounds.z0 + 1 || z > bounds.z1 - 1 ||
+                (enforceSide && (defender ? side < BARRIER_LIMIT : side > -BARRIER_LIMIT))) continue;
+            if (points.concat(occupants).some((other) => Math.hypot(x - other.x, z - other.z) < 1.2)) continue;
+            if (!defender && Math.hypot(x - cam.x, z - cam.z) < 3) continue;
+            const feet = center.y ?? 0, ground = probe(x, z, feet, EYE);
+            if (ground < 0 || Math.abs(ground - feet) > .8 || ZombieNavigation.obstruction(x, z, colliders, ground)) continue;
+            const point = { x, y: ground, z };
+            if (defender && !zombieLineClear(point, center)) continue;
+            points.push(point);
+            if (points.length === count) return points;
           }
         }
-        for (let i = candidates.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-        }
-        const points = [];
-        for (const point of candidates) {
-          if (points.some((other) => Math.hypot(point.x - other.x, point.z - other.z) < 2)) continue;
-          if (ZombieNavigation.obstruction(point.x, point.z, colliders, 0)) continue;
-          const ground = probe(point.x, point.z, 0, EYE);
-          if (ground < 0) continue;
-          point.y = ground;
-          points.push(point);
-          if (points.length === count) return points;
-        }
         throw new Error("Not enough clear zombies spawn positions");
+      }
+      // Press box defense: zombies start outside the box, either at the foot of the north bleachers (to climb to the windows)
+      // or under the stands near the elevator shaft (to take the spiral stairs)
+      // The press box windows beside the center desk gap can be vaulted by zombies climbing the stands
+      const pressWindowLinks = () => [-.8, 0, .8].map((x) => [{ x, y: TOP, z: -(ZB - .5) }, { x, y: TOP + .05, z: -(ZB + .9) }]);
+      function pressBoxSpawnPoints(count, objective, occupants) {
+        const bounds = { x0: -HL - 40, x1: HL + 40, z0: -ZB - 9, z1: ZB + 3 };
+        if (!zombieRound.grids) zombieRound.grids = {};
+        if (!zombieRound.grids.elevated || tNow >= zombieRound.grids.elevated.expires)
+          zombieRound.grids.elevated = { grid: ZombieNavigation.createElevatedGrid(bounds, colliders, isCanyon() ? [] : pressWindowLinks()), expires: tNow + 10 };
+        const grid = zombieRound.grids.elevated.grid;
+        const zones = [
+          { x0: -5, x1: 5, z0: -(Z0 - 1), z1: -(Z0 - 2.5) },
+          { x0: SX1 + 1, x1: SX1 + 5, z0: -(ZB + 6), z1: -(ZB + 2) }
+        ];
+        const points = [];
+        for (let attempt = 0; attempt < 4000 && points.length < count; attempt++) {
+          const zone = zones[attempt % 2];
+          const u = (attempt * .618034 + occupants.length * .37) % 1, v = (attempt * .754878 + .21) % 1;
+          const x = zone.x0 + u * (zone.x1 - zone.x0), z = Math.min(zone.z0, zone.z1) + v * Math.abs(zone.z1 - zone.z0);
+          if (points.concat(occupants).some((other) => Math.hypot(x - other.x, z - other.z) < 1.2)) continue;
+          const ground = probe(x, z, 0, EYE);
+          if (ground < 0 || ground > .8 || ZombieNavigation.obstruction(x, z, colliders, ground)) continue;
+          const point = { x, y: ground, z };
+          if (!ZombieNavigation.elevatedPath(grid, point, objective)?.length) continue;
+          points.push(point);
+        }
+        if (points.length < count) throw new Error("Not enough clear press box spawn positions");
+        return points;
+      }
+      function zombieTypes(number, limit = Infinity) {
+        const base = 5 + number, crawlers = Math.floor(number / 2), tanks = Math.floor(number / 5);
+        const shields = Math.min(base, 2 * Math.floor((number - 1) / 5));
+        const counts = { normal: base - shields, shield: shields, crawler: crawlers, tank: tanks };
+        const total = Math.min(limit, base + crawlers + tanks), types = [];
+        while (types.length < total) {
+          for (const type of ["crawler", "tank", "shield", "normal"]) {
+            if (counts[type] > 0 && types.length < total) { types.push(type); counts[type]--; }
+          }
+        }
+        return types;
+      }
+      function createZombie(type, point, group = null) {
+        const hp = type === "crawler" ? 50 : type === "tank" ? 300 : 100;
+        return { ...point, x0: point.x, z0: point.z, home: { ...point }, group, zombie: true, hp, hit: 0, died: 0,
+          type, shield: type === "shield", yaw: Math.atan2(cam.x - point.x, cam.z - point.z), walkPhase: 0, strikeAt: -Infinity,
+          flameHits: 0, flameLastAt: 0, burningUntil: 0, burnNextAt: 0, nextAttack: 0, pathAt: 0, path: [] };
+      }
+      function spawnZombieWave() {
+        const alive = dummies.filter((d) => d.hp > 0);
+        while (alive.length < 5 && zombieRound.pending.length) {
+          const objective = multiplayer.objectives[0];
+          const point = objective.site === "press" && !isCanyon() ? pressBoxSpawnPoints(1, objective, alive)[0] :
+            zombieSpawnPoints(1, objective, false, alive, 5, false)[0];
+          const zombie = createZombie(zombieRound.pending.shift(), point);
+          const slot = dummies.findIndex((d) => d.hp <= 0);
+          if (slot < 0) dummies.push(zombie);
+          else {
+            paintMarks = paintMarks.filter((mark) => mark.targetId !== `dummy-${slot}`);
+            dummies[slot] = zombie;
+          }
+          alive.push(zombie);
+        }
       }
       function startZombieRound(number) {
         const role = number % 2 ? "attack" : "defend";
@@ -4482,20 +4548,17 @@
         Object.assign(cam, { x: spawn.x, y: spawn.y + EYE, z: spawn.z,
           yaw: Math.atan2(site.x - spawn.x, site.z - spawn.z), pitch: 0, vy: 0 });
         practiceSpawn = { ...spawn };
+        const types = zombieTypes(number, role === "attack" ? 30 : Infinity);
         multiplayer.objectives = role === "attack"
-          ? [{ id: "zombie-hostage", kind: "hostage", site: siteName, ...site, alive: true, health: 100, released: false, followerId: null, actor: null, progress: 0 }]
+          ? [siteName, ...(types.length > 15 ? [names.find((name) => name !== siteName)] : [])].map((name, i) =>
+            ({ id: `zombie-hostage-${i}`, kind: "hostage", site: name, ...sites[name], alive: true, health: 100, released: false, followerId: null, actor: null, progress: 0 }))
           : [{ id: "zombie-bomb", kind: "bomb", site: siteName, ...site, health: 100, armed: false, actor: null, progress: 0 }];
-        const normalCount = 5 + number, crawlerCount = Math.floor(number / 2), tankCount = Math.floor(number / 5);
-        const shieldCount = Math.min(normalCount, 2 * Math.floor((number - 1) / 5));
-        const types = [...Array(normalCount - shieldCount).fill("normal"), ...Array(shieldCount).fill("shield"),
-          ...Array(crawlerCount).fill("crawler"), ...Array(tankCount).fill("tank")];
-        const points = zombieSpawnPoints(types.length, role === "attack");
-        dummies = types.map((type, i) => {
-          const point = points[i];
-          const hp = type === "crawler" ? 50 : type === "tank" ? 300 : 100;
-          return { ...point, x0: point.x, z0: point.z, zombie: true, hp, hit: 0, died: 0,
-            type, shield: type === "shield", yaw: Math.atan2(cam.x - point.x, cam.z - point.z), walkPhase: 0, strikeAt: -Infinity,
-            flameHits: 0, flameLastAt: 0, burningUntil: 0, burnNextAt: 0, nextAttack: 0, pathAt: 0, path: [] };
+        dummies = [];
+        zombieRound.pending = role === "defend" ? types : [];
+        if (role === "attack") multiplayer.objectives.forEach((objective, group) => {
+          const groupTypes = types.slice(group * 15, (group + 1) * 15);
+          const points = zombieSpawnPoints(groupTypes.length, objective, true, dummies);
+          groupTypes.forEach((type, i) => dummies.push(createZombie(type, points[i], group)));
         });
         say(role === "attack" ? "RESCUE THE HOSTAGE" : "DEFEND THE BOMB");
       }
@@ -4508,9 +4571,8 @@
         interactState.id = null; mouseDown = false;
         say(won ? "ROUND WON" : "ROUND LOST");
       }
-      function hurtZombieHostage(damage) {
-        const hostage = multiplayer.objectives[0];
-        if (!zombieMode || zombieRound.phase !== "live" || hostage?.kind !== "hostage" || !hostage.alive) return;
+      function hurtZombieHostage(damage, hostage = multiplayer.objectives[0]) {
+        if (!zombieMode || zombieRound.phase !== "live" || hostage?.kind !== "hostage" || !hostage.alive || hostage.rescued) return;
         hostage.health = Math.max(0, hostage.health - damage);
         if (!hostage.health) { hostage.alive = false; hostage.followerId = null; endZombieRound(false, "Hostage eliminated"); }
       }
@@ -4548,33 +4610,53 @@
           say("ROUND START");
         }
         const objective = multiplayer.objectives[0], body = drone.active ? drone.returnTo : cam;
-        if (zombieRound.role === "attack" && objective.followerId) {
-          objective.trail.push({ t: tNow, x: body.x, y: body.y - (drone.active ? (body.crouched ? CROUCH_EYE : EYE) : eyeHeight), z: body.z });
-          while (objective.trail.length > 1 && objective.trail[1].t <= tNow - 1.2) objective.trail.shift();
-          if (objective.trail[0].t <= tNow - 1.2) Object.assign(objective, { x: objective.trail[0].x, y: objective.trail[0].y, z: objective.trail[0].z });
-          if (Math.hypot(objective.x - practiceSpawn.x, objective.z - practiceSpawn.z) < 3)
-            return endZombieRound(true, "Hostage rescued");
+        if (zombieRound.role === "attack") {
+          for (const hostage of multiplayer.objectives) {
+            if (!hostage.followerId || hostage.rescued) continue;
+            hostage.trail.push({ t: tNow, x: body.x, y: body.y - (drone.active ? (body.crouched ? CROUCH_EYE : EYE) : eyeHeight), z: body.z });
+            while (hostage.trail.length > 1 && hostage.trail[1].t <= tNow - 1.2) hostage.trail.shift();
+            if (hostage.trail[0].t <= tNow - 1.2) Object.assign(hostage, { x: hostage.trail[0].x, y: hostage.trail[0].y, z: hostage.trail[0].z });
+            if (Math.hypot(hostage.x - practiceSpawn.x, hostage.z - practiceSpawn.z) < 3) {
+              hostage.rescued = true; hostage.followerId = null; hostage.trail = [];
+              if (multiplayer.objectives.every((entry) => entry.rescued)) return endZombieRound(true, "Hostage rescued");
+              say("HOSTAGE RESCUED · FIND THE OTHER HOSTAGE");
+            }
+          }
         }
         if (tNow >= zombieRound.endsAt) return endZombieRound(zombieRound.role === "defend", "Time expired");
+        if (zombieRound.role === "defend") spawnZombieWave();
         if (dummies.every((d) => d.hp <= 0))
           return endZombieRound(true, "All zombies eliminated");
-        if (!zombieRound.grid || tNow >= zombieRound.gridAt) {
-          const bounds = isCanyon() ? GrandCanyon.bounds : { x0: -HL - 40, x1: HL + 40, z0: -ZB - 9, z1: ZB + 3 };
-          const elevated = !isCanyon() && (objective.y > 1 || body.y - EYE > 1 || dummies.some((d) => d.y > 1));
-          zombieRound.grid = elevated ? ZombieNavigation.createElevatedGrid(bounds, colliders) : ZombieNavigation.createGrid(bounds, colliders);
-          zombieRound.elevated = elevated;
-          zombieRound.gridAt = tNow + (elevated ? 10 : 2);
+        const playerFeet = body.y - (drone.active ? (body.crouched ? CROUCH_EYE : EYE) : eyeHeight);
+        if (zombieRound.role === "attack") {
+          for (let group = 0; group < multiplayer.objectives.length; group++) {
+            const guards = dummies.filter((d) => d.hp > 0 && d.group === group);
+            for (const guard of guards) {
+              if (Math.hypot(body.x - guard.x, body.z - guard.z) > 30) guard.chasing = false;
+            }
+            let slots = 3 - guards.filter((guard) => guard.chasing).length;
+            const nearby = guards.filter((guard) => !guard.chasing && Math.abs(playerFeet - guard.y) < 1.5 &&
+              Math.hypot(body.x - guard.x, body.z - guard.z) < 12)
+              .sort((a, b) => Math.hypot(body.x - a.x, body.z - a.z) - Math.hypot(body.x - b.x, body.z - b.z));
+            for (const guard of nearby) { if (slots-- <= 0) break; guard.chasing = true; }
+          }
         }
         for (const zombie of dummies) {
           if (zombie.hp <= 0 || zombieRound.phase !== "live") continue;
           zombie.walking = false;
           const playerDistance = Math.hypot(body.x - zombie.x, body.z - zombie.z);
-          const playerFeet = body.y - (drone.active ? (body.crouched ? CROUCH_EYE : EYE) : eyeHeight);
-          const targetPlayer = zombieRound.role === "attack" || (playerDistance < 8 && Math.abs(playerFeet - zombie.y) < 1.5);
-          const target = targetPlayer ? { x: body.x, y: playerFeet, z: body.z } : objective;
+          const playerNear = playerDistance < (zombieRound.role === "attack" ? 12 : 8) && Math.abs(playerFeet - zombie.y) < 1.5;
+          const guardingSite = zombieRound.role === "attack" && zombie.group != null
+            ? (isCanyon() ? GrandCanyon.sites : FieldObjectiveSites)[multiplayer.objectives[zombie.group].site] : null;
+          const targetPlayer = zombieRound.role === "attack"
+            ? zombie.chasing || (playerNear && Math.hypot(body.x - guardingSite.x, body.z - guardingSite.z) < 15)
+            : playerNear;
+          const target = targetPlayer ? { x: body.x, y: playerFeet, z: body.z } : guardingSite ? zombie.home : objective;
           const distance = Math.hypot(target.x - zombie.x, target.z - zombie.z);
+          if (guardingSite && !targetPlayer && distance < .8 && Math.abs(target.y - zombie.y) < 1.5) continue;
           zombie.yaw = Math.atan2(target.x - zombie.x, target.z - zombie.z);
           if (distance < 1.4 && Math.abs(target.y - zombie.y) < 1.5 && zombieLineClear(zombie, target)) {
+            if (guardingSite && !targetPlayer) continue;
             if (tNow >= zombie.nextAttack) {
               zombie.nextAttack = tNow + 1;
               zombie.strikeAt = tNow;
@@ -4596,13 +4678,24 @@
           } else {
             if (tNow >= zombie.pathAt && (!zombie.path.length || !zombie.pathTarget ||
               Math.hypot(target.x - zombie.pathTarget.x, target.z - zombie.pathTarget.z, target.y - zombie.pathTarget.y) > 1.5)) {
+              const elevated = !isCanyon() && (target.y > 1 || zombie.y > 1);
+              if (!zombieRound.grids) zombieRound.grids = {};
+              const key = elevated ? "elevated" : "ground";
+              if (!zombieRound.grids[key] || tNow >= zombieRound.grids[key].expires) {
+                const bounds = isCanyon() ? GrandCanyon.bounds : { x0: -HL - 40, x1: HL + 40, z0: -ZB - 9, z1: ZB + 3 };
+                const grid = elevated ? ZombieNavigation.createElevatedGrid(bounds, colliders, isCanyon() ? [] : pressWindowLinks()) : ZombieNavigation.createGrid(bounds, colliders);
+                zombieRound.grids[key] = { grid, expires: tNow + (elevated ? 10 : 2) };
+              }
+              zombieRound.elevated = elevated;
+              zombieRound.grid = zombieRound.grids[key].grid;
+              zombie.elevatedPath = elevated;
               zombie.path = zombieRound.elevated ? ZombieNavigation.elevatedPath(zombieRound.grid, zombie, target) : ZombieNavigation.path(zombieRound.grid, zombie, target);
               zombie.pathTarget = { x: target.x, y: target.y, z: target.z };
               zombie.pathAt = tNow + 1;
             }
             while (zombie.path.length && Math.hypot(zombie.path[0].x - zombie.x, zombie.path[0].z - zombie.z) < .02) zombie.path.shift();
             // Cut grid corners whenever the next waypoint is already visible on the same level
-            while (!zombieRound.elevated && zombie.path.length > 1 && Math.abs((zombie.path[0].y ?? 0) - zombie.y) < .05 &&
+            while (!zombie.elevatedPath && zombie.path.length > 1 && Math.abs((zombie.path[0].y ?? 0) - zombie.y) < .05 &&
               Math.abs((zombie.path[1].y ?? 0) - zombie.y) < .05 && zombieLineClear(zombie, zombie.path[1])) zombie.path.shift();
             waypoint = zombie.path[0];
           }
@@ -4614,7 +4707,7 @@
           const step = Math.min(length, speed * dt), nx = zombie.x + dx / length * step, nz = zombie.z + dz / length * step;
           const nextY = waypoint.y ?? 0;
           const moveY = nextY < zombie.y && ZombieNavigation.obstruction(nx, nz, colliders, nextY) ? zombie.y : nextY;
-          const obstacle = ZombieNavigation.obstruction(nx, nz, colliders, moveY);
+          const obstacle = ZombieNavigation.obstruction(nx, nz, waypoint.vault ? colliders.filter((c) => c.bar) : colliders, moveY);
           if (!obstacle) { zombie.x = nx; zombie.z = nz; zombie.y = moveY; zombie.walkPhase += step * 6; zombie.walking = true; continue; }
           if (obstacle.bar && !obstacle.bar.material && tNow >= zombie.nextAttack) {
             zombie.nextAttack = tNow + .7;
@@ -4622,8 +4715,20 @@
             const b = obstacle.bar, p = [zombie.x, zombie.y + 1, zombie.z];
             p[b.ax] = b.n;
             p[b.ta] = Math.max(b.a0, Math.min(b.a1, p[b.ta]));
-            const wallPower = zombie.shield ? 1000 : zombie.type === "tank" ? 55 : 20;
-            hitBarricade(b, p, 1, wallPower, false, "hammer", null);
+            const wallPower = zombie.shield || zombie.type === "tank" ? (zombie.shield ? 1000 : 55) : 20;
+            const col = Math.max(0, Math.min(b.cols - 1, Math.floor((p[b.ta] - b.a0) / b.cw)));
+            const row = Math.max(0, Math.min(b.rows - 1, Math.floor((p[1] - b.y0) / b.ch)));
+            const reinforced = b.steel || b.cells?.[row * b.cols + col] === 2;
+            const heavy = zombie.shield || zombie.type === "tank";
+            zombie.wallHits = (zombie.wallHits || 0) + 1;
+            if (reinforced) {
+              // reinforced walls give way only on every 3rd (light) or 5th (heavy) hit
+              if (zombie.wallHits % (heavy ? 5 : 3) === 0) {
+                if (heavy) hitBarricade(b, p, 1, wallPower, false, "hammer", null);
+                else breakBarricadeCells(b, p, 4);
+              }
+            } else if (heavy) hitBarricade(b, p, 1, wallPower, false, "hammer", null);
+            else breakBarricadeCells(b, p, 4);
             rebuildBarricade(b);
           } else if (!obstacle.bar || obstacle.bar.material) zombie.path = [];
         }
@@ -4648,7 +4753,13 @@
       function fitOpening(p, ax) {
         const ta = ax === 0 ? 2 : 0, MAXW = 3.2;
         const lo = clearance(p, axisDir(ta, -1), MAXW), hi = clearance(p, axisDir(ta, 1), MAXW);
-        const wide = lo >= MAXW || hi >= MAXW;
+        const wide = lo >= MAXW || hi >= MAXW || lo + hi > 3.4;
+        // a real opening is framed by a thin wall piece (jamb); open rooms with low ceilings must not count as openings
+        const jamb = (dir, reach) => reach < MAXW && colliders.some((c) => {
+          if (rayBox(p, axisDir(ta, dir), c) > reach + 1e-6) return false;
+          return (ax === 0 ? c.x1 - c.x0 : c.z1 - c.z0) <= 1;
+        });
+        if (!jamb(-1, lo) && !jamb(1, hi)) return null;
         let a0 = p[ta] - lo, a1 = p[ta] + hi;
         if (wide) {
           // long opening (press box, concession window, shaft): cover only a section around the aim point, snapped to a nearby edge
@@ -5155,10 +5266,11 @@
         let best = null, bestBox = null, bt = Infinity, head = false;
         dummies.forEach((d) => {
           if (d.hp <= 0) return;
-          const base = d.y || 0, crawler = d.type === "crawler";
-          const bodyBox = { x0: d.x - .46, x1: d.x + .46, y0: base, y1: base + (crawler ? .7 : 1.56), z0: d.z - .46, z1: d.z + .46 };
+          const base = d.y || 0, crawler = d.type === "crawler", tank = d.type === "tank";
+          const half = tank ? .72 : .46;
+          const bodyBox = { x0: d.x - half, x1: d.x + half, y0: base, y1: base + (crawler ? .7 : tank ? 2.05 : 1.56), z0: d.z - half, z1: d.z + half };
           const hx = d.x + (crawler ? Math.sin(d.yaw) * .62 : 0), hz = d.z + (crawler ? Math.cos(d.yaw) * .62 : 0);
-          const headBox = { x0: hx - .2, x1: hx + .2, y0: base + (crawler ? .1 : 1.58), y1: base + (crawler ? .6 : 2), z0: hz - .2, z1: hz + .2 };
+          const headBox = { x0: hx - (tank ? .45 : .2), x1: hx + (tank ? .45 : .2), y0: base + (crawler ? .1 : tank ? 2.05 : 1.58), y1: base + (crawler ? .6 : tank ? 2.95 : 2), z0: hz - (tank ? .45 : .2), z1: hz + (tank ? .45 : .2) };
           const bb = rayBox(o, dr, bodyBox), hb = rayBox(o, dr, headBox);
           const t = Math.min(bb, hb);
           if (t < bt) { bt = t; best = d; head = hb < bb; bestBox = head ? headBox : bodyBox; }
@@ -5212,12 +5324,12 @@
             say("SHIELD BLOCKED"); return;
           }
         }
-        let hostageDistance = Infinity, hostageBox = null;
+        let hostageDistance = Infinity, hostageBox = null, hostageTarget = null;
         if (multiplayer.round?.phase === "live" || (zombieMode && zombieRound.phase === "live")) (multiplayer.objectives || []).forEach((h) => {
-          if (h.kind === "hostage" && h.alive) {
+          if (h.kind === "hostage" && h.alive && !h.rescued) {
             const box = { x0: h.x - .4, x1: h.x + .4, y0: h.y, y1: h.y + 1.9, z0: h.z - .4, z1: h.z + .4 };
             const distance = rayBox(o, dr, box);
-            if (distance < hostageDistance) { hostageDistance = distance; hostageBox = box; }
+            if (distance < hostageDistance) { hostageDistance = distance; hostageBox = box; hostageTarget = h; }
           }
         });
         if (mineTarget && mineDistance <= reach && mineDistance < tw && mineDistance < bt &&
@@ -5242,7 +5354,7 @@
           const damage = w.item.id === "f451" ? 6 : w.item.id === "slug-v" ? 90 :
             Math.min(w.item.id === "loudwatch" ? 12 : 55, w.item.weapon?.damage || w.stats.dmg * w.kind.mult * falloff * damageMul);
           paintHit(w, o, dr, hostageDistance, hostageBox);
-          if (zombieMode) hurtZombieHostage(damage);
+          if (zombieMode) hurtZombieHostage(damage, hostageTarget);
           else multiplayer.socket?.send(JSON.stringify({ type: "shoot", targetId: "hostage", weaponId: w.item.id, damage, direction: { x: dr[0], y: dr[1], z: dr[2] } }));
           recordHit(w.item.id); mark(false);
           return;
@@ -5318,6 +5430,12 @@
           return;
         }
         const eff = reach / 2;
+        if (head && best.type === "tank") {
+          const point = o.map((v, i) => v + dr[i] * bt);
+          showShieldImpact(o, point);
+          reportLoudwatchImpact(point);
+          say("BUCKET BLOCKED"); return;
+        }
         const fall = bt <= eff || w.kind.melee ? 1 : Math.max(.35, 1 - (bt - eff) / eff * .65);
         const fullHealthBonus = selectedOperatorId === "skanska" && ["hammer", "sledgehammer"].includes(w.item.id) && best.hp >= 100 ? 1.5 : 1;
         const instantHeadshot = head && !w.kind.melee && w.item.id !== "slug-v" && w.item.id !== "loudwatch" &&
@@ -6047,11 +6165,11 @@
           if (dist < radius) hurtDummy(d, (p.type === "blast" ? 90 : 150) * (1 - dist / radius), false);
         });
         if (zombieMode && p.own) {
-          const hostage = multiplayer.objectives[0];
-          if (hostage?.kind === "hostage" && hostage.alive) {
+          multiplayer.objectives.forEach((hostage) => {
+            if (hostage.kind !== "hostage" || !hostage.alive || hostage.rescued) return;
             const distance = Math.hypot(hostage.x - bx, hostage.y + .9 - by, hostage.z - bz);
-            if (distance < radius) hurtZombieHostage(Math.max(1, Math.round(130 * (1 - distance / radius))));
-          }
+            if (distance < radius) hurtZombieHostage(Math.max(1, Math.round(130 * (1 - distance / radius))), hostage);
+          });
         }
         barricades.slice().forEach((b) => {
           const pt = [0, 0, 0]; pt[b.ax] = b.n; pt[b.ta] = Math.max(b.a0, Math.min(b.a1, [bx, 0, bz][b.ta])); pt[1] = Math.max(b.y0, Math.min(b.y1, by));
@@ -6982,11 +7100,13 @@
             roundEl.textContent = `${zombieRound.won ? "ROUND WON" : "ROUND LOST"} · ${zombieRound.reason}${reward} · NEXT ROUND IN ${Math.ceil(zombieRound.endsAt - tNow)}s`;
             objectiveEl.style.display = "none";
           } else {
-            roundEl.textContent = `ROUND ${zombieRound.number} · ${zombieRound.phase === "prep" ? "PREPARATION" : "LIVE"} ${clock((zombieRound.endsAt - tNow) * 1000)} · ${dummies.filter((d) => d.hp > 0).length} ZOMBIES`;
+            const alive = dummies.filter((d) => d.hp > 0).length;
+            const count = zombieRound.role === "defend" ? `${alive} ALIVE · ${zombieRound.pending.length} WAITING` : `${alive} ZOMBIES`;
+            roundEl.textContent = `ROUND ${zombieRound.number} · ${zombieRound.phase === "prep" ? "PREPARATION" : "LIVE"} ${clock((zombieRound.endsAt - tNow) * 1000)} · ${count}`;
             const target = nearbyObjective();
             objectiveEl.innerHTML = zombieRound.role === "defend"
               ? `DEFENDING · protect the bomb or eliminate all zombies<br>${siteName(o)} BOMB · ${o.health} HP`
-              : `ATTACKING · rescue the hostage or eliminate all zombies<br>${siteName(o)} HOSTAGE · ${o.followerId ? "ESCORTED · RETURN TO SPAWN" : "HELD"} · ${o.health} HP${target ? `<br><span style="color:#d3ef59">HOLD [${bindLabel(currentKeybinds.interact)}] TO FREE HOSTAGE · ${Math.round(o.progress * 100)}%</span>` : ""}`;
+              : `ATTACKING · rescue ${multiplayer.objectives.length > 1 ? "both hostages" : "the hostage"} or eliminate all zombies<br>${multiplayer.objectives.map((hostage) => `${siteName(hostage)} HOSTAGE · ${hostage.rescued ? "RESCUED" : hostage.followerId ? "ESCORTED · RETURN TO SPAWN" : "HELD"} · ${hostage.health} HP`).join("<br>")}${target ? `<br><span style="color:#d3ef59">HOLD [${bindLabel(currentKeybinds.interact)}] TO FREE HOSTAGE · ${Math.round(target.progress * 100)}%</span>` : ""}`;
             objectiveEl.style.display = "block";
           }
           return;
