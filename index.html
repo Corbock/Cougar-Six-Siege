@@ -224,7 +224,7 @@
     .operator-name { overflow: hidden; color: #e7e8e1; font: 600 15px/1 "Barlow Condensed", sans-serif; text-overflow: ellipsis; }
     .operator-ability { margin: 9px 0 0; color: #a9ada2; font-size: 10px; line-height: 1.5; }
 
-    .play-select { display: none; width: min(390px, 100%); }
+    .play-select { display: none; position: relative; width: min(390px, 100%); }
     .show-play .play-select { display: block; }
     .show-play .operator-strip { display: none; }
     .select-group + .select-group { margin-top: 16px; }
@@ -237,6 +237,9 @@
     .option:disabled { cursor: not-allowed; opacity: .35; }
     .option-name { display: block; overflow: hidden; font: 600 15px/1 "Barlow Condensed", sans-serif; text-overflow: ellipsis; white-space: nowrap; }
     .option-detail { display: block; margin-top: 5px; color: var(--acid); font-size: 9px; font-weight: 600; letter-spacing: 1px; }
+    .safe-games { position: absolute; right: calc(100% + 14px); top: 0; width: 180px; }
+    .safe-games[hidden] { display: none; }
+    .safe-games .options { grid-template-columns: 1fr; }
     .field { position: fixed; z-index: 11; inset: 0; display: none; background: #000; }
     .field.open { display: block; }
     .field > canvas { width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; transform-origin: center; will-change: transform; }
@@ -534,6 +537,10 @@
     @keyframes arrive { from { opacity: .25; transform: scale(1.06); } to { opacity: 1; transform: scale(1.025); } }
     @keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 
+    @media (max-width: 1200px) {
+      .safe-games { position: static; width: 100%; margin-bottom: 16px; }
+      .safe-games .options { grid-template-columns: repeat(2, 1fr); }
+    }
     @media (max-width: 850px) {
       .inspect { position: static; width: min(390px, 100%); margin-bottom: 18px; }
       body { overflow: auto; }
@@ -701,6 +708,10 @@
           <div id="player-inspect-custom"></div>
         </aside>
         <section class="play-select" aria-label="Game mode and map select">
+          <div class="safe-games" id="safe-games" hidden>
+            <div class="strip-heading"><span>CAPTURE THE SAFE</span><span>LIVE GAMES</span></div>
+            <div class="options" id="safe-game-options"></div>
+          </div>
           <div class="select-group">
             <div class="strip-heading"><span id="mode-heading">GAME MODE</span><span id="mode-count"></span></div>
             <div class="options modes" id="mode-options" role="radiogroup" aria-label="Game mode"></div>
@@ -893,6 +904,7 @@
           { id: "quick", name: "Quick Match", detail: "STANDARD · 5V5", maps: multiplayerMaps },
           { id: "defuse", name: "Bomb Defusal", detail: "ATTACK / DEFEND · 5V5", maps: multiplayerMaps },
           { id: "rescue", name: "Hostage Rescue", detail: "OBJECTIVE · 5V5", maps: multiplayerMaps },
+          { id: "capture-safe", name: "Capture the Safe", detail: "FREE FOR ALL · 10 PLAYERS", maps: ["field", "harbor"] },
           { id: "duel", name: "1v1 Duel", detail: "SOLO · 1V1", maps: multiplayerMaps }
         ],
         maps: [
@@ -935,7 +947,7 @@
       if (multiplayer.socket?.readyState === 1) multiplayer.socket.send(JSON.stringify({ type: "set_name", name }));
       showToast(`Name set to ${name}.`);
     });
-    const multiplayer = { round: null, vote: null, voteTicker: null, reconnectTimer: null, socket: null, connected: false, rankReady: false, playerId: null, party: null, queuedMode: null, match: null, objectives: [], remotePlayers: new Map(), lastStateAt: 0, lastSnapshotAt: 0 };
+    const multiplayer = { round: null, vote: null, voteTicker: null, reconnectTimer: null, socket: null, connected: false, rankReady: false, playerId: null, party: null, queuedMode: null, match: null, safeGames: [], objectives: [], remotePlayers: new Map(), lastStateAt: 0, lastSnapshotAt: 0 };
     const rankTiers = [
       ["Bronze", "#b8733e"], ["Silver", "#aab8c3"], ["Gold", "#e2b63f"],
       ["Diamond", "#43c4dc"], ["Real", "#13c100"]
@@ -1063,20 +1075,20 @@
         lobby.members.append(row);
       });
       const playlist = selection.PLAY.mode;
-      const note = playlist.id === "quick" ? "JOINS THE FULLEST RANKED LOBBY" : isDuel ? "RANKED · SOLO QUEUE" : "RANKED · PARTIES STAY TOGETHER";
-      document.querySelector("#queue-playlist").innerHTML = `<span>${playlist.name.toUpperCase()}</span><small>${note} · MAP DECIDED BY VOTE</small>`;
+      const note = playlist.id === "capture-safe" ? `UNRANKED · JOIN ${selection.PLAY.map.name.toUpperCase()}` : playlist.id === "quick" ? "JOINS THE FULLEST RANKED LOBBY · MAP DECIDED BY VOTE" : isDuel ? "RANKED · SOLO QUEUE · MAP DECIDED BY VOTE" : "RANKED · PARTIES STAY TOGETHER · MAP DECIDED BY VOTE";
+      document.querySelector("#queue-playlist").innerHTML = `<span>${playlist.name.toUpperCase()}</span><small>${note}</small>`;
       renderVote();
-      document.querySelector("#queue-size").textContent = isDuel ? "1V1 · 2 PLAYERS" : "5V5 · 10 PLAYERS";
+      document.querySelector("#queue-size").textContent = playlist.id === "capture-safe" ? "FREE FOR ALL · 10 PLAYERS" : isDuel ? "1V1 · 2 PLAYERS" : "5V5 · 10 PLAYERS";
       document.querySelector("#create-party").disabled = !connected || Boolean(party) || Boolean(multiplayer.queuedMode) || Boolean(multiplayer.match);
       document.querySelector("#leave-party").disabled = !connected || !party || Boolean(multiplayer.queuedMode) || Boolean(multiplayer.match);
       document.querySelector("#party-code-input").disabled = !connected || Boolean(party) || Boolean(multiplayer.queuedMode) || Boolean(multiplayer.match);
       document.querySelector("#join-party").disabled = !connected || Boolean(party) || Boolean(multiplayer.queuedMode) || Boolean(multiplayer.match);
-      lobby.queueAction.disabled = Boolean(multiplayer.vote) || !connected || !multiplayer.rankReady || (isDuel && partySize > 1) || (party && party.leader !== multiplayer.playerId) || Boolean(multiplayer.match);
+      lobby.queueAction.disabled = Boolean(multiplayer.vote) || !connected || (!multiplayer.rankReady && playlist.id !== "capture-safe") || (isDuel && partySize > 1) || (party && party.leader !== multiplayer.playerId) || Boolean(multiplayer.match);
       const readyButton = document.querySelector("#ready-action");
       readyButton.hidden = !multiplayer.vote;
       readyButton.textContent = multiplayer.vote?.myReady ? "READY ✓ (CLICK TO UNREADY)" : `READY (${multiplayer.vote?.ready || 0} / ${multiplayer.vote?.total || 0})`;
       readyButton.classList.toggle("chosen", Boolean(multiplayer.vote?.myReady));
-      lobby.queueAction.textContent = multiplayer.queuedMode ? "CANCEL SEARCH" : "FIND MATCH";
+      lobby.queueAction.textContent = multiplayer.queuedMode ? "CANCEL SEARCH" : playlist.id === "capture-safe" ? "JOIN GAME" : "FIND MATCH";
       if (isDuel && partySize > 1) lobbyStatus("1v1 is solo only. Leave your party to queue.");
     }
 
@@ -1128,6 +1140,8 @@
           lobbyStatus(`Invalid matchmaking server URL: ${error.message}`, true);
           return;
         }
+      } else if (["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) || location.hostname?.endsWith(".app.github.dev")) {
+        serverUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
       } else {
         serverUrl = "wss://c6-siege-online.onrender.com/ws";
       }
@@ -1193,6 +1207,10 @@
           document.querySelector("#leaderboard-status").textContent = message.entries.length ? "TOP 10 PLAYERS" : "No scores yet.";
         }
         if (message.type === "online") renderOnline(message.count);
+        if (message.type === "safe_games" && Array.isArray(message.games)) {
+          multiplayer.safeGames = message.games;
+          renderSafeGames();
+        }
         if (message.type === "lobby_update") multiplayer.vote = { ...message, endsAt: message.startsInMs === null ? null : performance.now() + message.startsInMs };
         if (message.type === "party_update") multiplayer.party = message.code ? message : null;
         if (message.type === "queue_status") {
@@ -1200,13 +1218,15 @@
           if (message.status !== "searching") multiplayer.vote = null;
           if (message.status === "searching") lobbyStatus("Lobby joined. Vote for a map while other players join.");
           if (message.status === "cancelled") lobbyStatus("Queue cancelled.");
+          renderSafeGames();
         }
-        if (message.type === "error") lobbyStatus(message.message, true);
+        if (message.type === "error") { lobbyStatus(message.message, true); if (!lobby.el.classList.contains("open")) showToast(message.message); }
         if (message.type === "match_found") {
           multiplayer.match = message;
           multiplayer.objectives = message.objectives || [];
           multiplayer.round = roundFrom(message);
           multiplayer.vote = null;
+          renderSafeGames();
           multiplayer.queuedMode = null;
           multiplayer.remotePlayers.clear();
           lobby.el.classList.remove("open");
@@ -1243,7 +1263,14 @@
           const killer = multiplayer.match.players.find((player) => player.id === message.killerId);
           if (killer) killer.kills = message.killerKills;
           if (message.killerId === multiplayer.playerId) { recordElimination(); fieldView.say("OPPONENT DOWN"); }
+          if (message.playerId === multiplayer.playerId && message.killerId && multiplayer.match.mode === "capture-safe") fieldView.safeDeath(message.killerId);
         }
+        if (message.type === "safe_respawn" && multiplayer.match?.mode === "capture-safe") {
+          const own = multiplayer.match.players.find((player) => player.id === multiplayer.playerId);
+          if (own) own.health = message.health;
+          fieldView.safeRespawn(message.spawn, message.immunityMs);
+        }
+        if (message.type === "safe_reward" && message.matchId === multiplayer.match?.matchId) awardSafeReward(message);
         if (message.type === "player_healed" && multiplayer.match) {
           const patient = multiplayer.match.players.find((player) => player.id === message.playerId);
           if (patient) patient.health = message.health;
@@ -1251,6 +1278,7 @@
         if (message.type === "player_blinded") fieldView.blind(message.duration);
         if (message.type === "drop" && multiplayer.match) fieldView.addDrop(message);
         if (message.type === "drop_taken" && multiplayer.match) fieldView.dropTaken(message);
+        if (message.type === "safe_drops" && message.matchId === multiplayer.match?.matchId) fieldView.syncSafeDrops(message.drops);
         if (message.type === "player_left") multiplayer.remotePlayers.delete(message.playerId);
         if (message.type === "throw") fieldView.remoteThrow(message);
         if (message.type === "explosion") fieldView.remoteExplosion(message);
@@ -1280,6 +1308,8 @@
         multiplayer.rankReady = false;
         multiplayer.queuedMode = null;
         multiplayer.vote = null;
+        multiplayer.safeGames = [];
+        renderSafeGames();
         renderOnline(null);
         clearTimeout(multiplayer.reconnectTimer);
         multiplayer.reconnectTimer = setTimeout(connectMultiplayer, 5000);
@@ -1309,9 +1339,36 @@
     document.querySelector("#ready-action").addEventListener("click", () => multiplayer.socket?.send(JSON.stringify({ type: "ready", ready: !multiplayer.vote?.myReady })));
     lobby.queueAction.addEventListener("click", () => {
       if (multiplayer.queuedMode) multiplayer.socket?.send(JSON.stringify({ type: "leave_queue" }));
+      else if (selection.PLAY.mode.id === "capture-safe") multiplayer.socket?.send(JSON.stringify({ type: "join_safe_game", map: selection.PLAY.map.id }));
       else multiplayer.socket?.send(JSON.stringify({ type: "queue", mode: selection.PLAY.mode.id }));
     });
     document.querySelector("#party-code-input").addEventListener("input", (event) => { event.target.value = event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); });
+
+    function renderSafeGames() {
+      const panel = document.querySelector("#safe-games"), box = document.querySelector("#safe-game-options");
+      panel.hidden = activeSection !== "PLAY";
+      box.replaceChildren();
+      for (const mapId of ["field", "harbor"]) {
+        const map = catalogs.PLAY.maps.find((entry) => entry.id === mapId);
+        const game = multiplayer.safeGames.find((entry) => entry.map === mapId);
+        const button = document.createElement("button");
+        button.className = "option";
+        button.type = "button";
+        button.disabled = !multiplayer.connected || !game || game.players >= game.capacity || Boolean(multiplayer.match) || Boolean(multiplayer.queuedMode);
+        const name = document.createElement("span"), detail = document.createElement("span");
+        name.className = "option-name"; name.textContent = map.name;
+        detail.className = "option-detail";
+        detail.textContent = !game ? "OFFLINE" : `${game.players} / ${game.capacity} PLAYERS · ${game.players >= game.capacity ? "FULL" : "JOIN"}`;
+        button.append(name, detail);
+        button.addEventListener("click", () => {
+          selection.PLAY.mode = catalogs.PLAY.modes.find((mode) => mode.id === "capture-safe");
+          selection.PLAY.map = map;
+          renderSelect();
+          multiplayer.socket.send(JSON.stringify({ type: "join_safe_game", map: mapId }));
+        });
+        box.append(button);
+      }
+    }
 
     function renderSelect() {
       const catalog = catalogs[activeSection];
@@ -1345,6 +1402,7 @@
       });
       document.querySelector("#mode-count").textContent = `0${modes.indexOf(selectedMode) + 1} / 0${modes.length}`;
       document.querySelector("#map-count").textContent = `0${maps.indexOf(selectedMap) + 1} / 0${maps.length}`;
+      renderSafeGames();
       document.querySelector("#mode-button").innerHTML = `${selectedMode.name.toUpperCase()}<span>${selectedMode.detail}</span>`;
       document.querySelector("#intel-code").textContent = `MAP / 0${maps.indexOf(selectedMap) + 1}`;
       document.querySelector("#intel-threat").textContent = `THREAT: ${selectedMap.threat}`;
@@ -1797,10 +1855,10 @@
       { id: "circuit", name: "Circuit", src: "assets/skin-circuit.jpg" },
       { id: "ember", name: "Ember", src: "assets/skin-ember.jpg" },
       { id: "copperhead", name: "Copperhead", src: "assets/skin-copperhead.svg" },
-      { id: "cold-front", name: "Cold Front", src: "assets/black-ice.jpeg" },
+      { id: "cold-front", name: "Cold Front", src: "assets/skin-cold-front.svg" },
       { id: "afterimage", name: "Afterimage", src: "assets/skin-afterimage.svg" },
       { id: "verdant-circuit", name: "Verdant Circuit", src: "assets/skin-verdant-circuit.svg" },
-      { id: "night-watch", name: "Night Watch", src: "assets/skin-night-watch.JPEG" }
+      { id: "night-watch", name: "Night Watch", src: "assets/skin-night-watch.svg" }
     ];
     const faceSkin = { id: "operator-face", img: null };
     const faceSkinPhoto = new Image();
@@ -2961,6 +3019,17 @@
     function awardZombiePack() {
       return awardArmoryPack("ZOMBIES REWARD: one Armory Pack added.", "ZOMBIES · 1 ARMORY PACK EARNED");
     }
+    function awardSafeReward(message) {
+      if (typeof message.rewardId !== "string" || !message.rewardId || rewardedMatches.has(message.rewardId) ||
+          !Number.isSafeInteger(message.count) || message.count < 1) return;
+      rewardedMatches.add(message.rewardId);
+      while (rewardedMatches.size > 80) rewardedMatches.delete(rewardedMatches.values().next().value);
+      packs += message.count;
+      packStatusText = `SAFE REWARD: ${message.count} Armory Pack${message.count === 1 ? "" : "s"} added.`;
+      if (saveArmory()) showToast(`SAFE CAPTURED · ${message.count} ARMORY PACK${message.count === 1 ? "" : "S"} EARNED`);
+      else packStatusText = "Could not save Armory progress in this browser.";
+      renderArmory();
+    }
     packOpenButton.addEventListener("click", openArmoryPack);
     const armoryTestCodes = { CORBOK: "weapon variants", WRAPSSS: "all cosmetics" };
     let armoryCodeBuffer = "";
@@ -3110,7 +3179,7 @@
       sprint: "Sprint",
       scan: "Jump / Scan (Drone)",
       recallDrone: "Recall Drone",
-      interact: "Interact (Defuser / Hostage)"
+      interact: "Interact (Defuser / Hostage / Safe)"
     };
 
     const validBind = (key) => key === " " || key === "shift" || /^[a-z0-9]$/.test(key);
@@ -4268,6 +4337,7 @@
       // ---- Match rounds: barrier, health and spectating ----
       const BARRIER_HALF = .4, BARRIER_LIMIT = BARRIER_HALF + R;
       const spectate = { id: null };
+      let safeRespawnAt = 0, safeImmuneUntil = 0;
       let freeplayMode = false, trainingDefuseMode = false, zombieMode = false, zombieRound = null, practiceSpawn;
       const trainingPlayerId = "training-player";
       const ownEntry = () => multiplayer.match?.players.find((player) => player.id === multiplayer.playerId);
@@ -4275,6 +4345,7 @@
       const barrierOn = () => zombieMode ? zombieRound?.phase === "prep" : Boolean(multiplayer.match) && multiplayer.round?.phase === "prep";
       const canFire = (w) => !isDead() && (!zombieMode || zombieRound?.phase !== "roundEnd");
       const objectiveMatch = () => zombieMode || trainingDefuseMode || ["defuse", "rescue"].includes(multiplayer.match?.mode);
+      const safeMatch = () => multiplayer.match?.mode === "capture-safe";
       const defending = () => zombieMode ? zombieRound?.role === "defend" : trainingDefuseMode ? Boolean(multiplayer.objectives.find((objective) => objective.kind === "bomb")?.armed) :
         objectiveMatch() && multiplayer.match?.team === 1;
       const clampToSide = (value, margin, reverse = false) => (zombieMode ? zombieRound?.role === "defend" : multiplayer.match?.team === 1)
@@ -4286,7 +4357,7 @@
       }
       const angleStep = (from, to, rate) => from + (((to - from + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * rate;
       function spectateTarget(step) {
-        const mates = [...multiplayer.remotePlayers.values()].filter((player) => player.team === multiplayer.match.team && player.health > 0 && player.state);
+        const mates = [...multiplayer.remotePlayers.values()].filter((player) => (safeMatch() || player.team === multiplayer.match.team) && player.health > 0 && player.state);
         if (!mates.length) return null;
         const index = mates.findIndex((player) => player.id === spectate.id);
         const next = mates[(index + (step || 0) + mates.length) % mates.length] || mates[0];
@@ -4295,7 +4366,8 @@
       }
       function followSpectate() {
         const current = multiplayer.remotePlayers.get(spectate.id);
-        const target = current && current.health > 0 && current.state ? current : spectateTarget(0);
+        const target = safeMatch() ? (current?.state ? current : null) :
+          current && current.health > 0 && current.state ? current : spectateTarget(0);
         if (!target) return;
         const state = target.state;
         cam.x += (state.x - cam.x) * .5; cam.y += (state.y - cam.y) * .5; cam.z += (state.z - cam.z) * .5;
@@ -4304,6 +4376,11 @@
       const objectiveView = new Map(), interactState = { id: null };
       let practiceInteractStartedAt = 0, practiceInteractBlocked = false;
       function nearbyObjective() {
+        if (safeMatch()) {
+          if (isDead() || drone.active || multiplayer.objectives.some((o) => o.kind === "safe" && o.carrierId === multiplayer.playerId)) return null;
+          return multiplayer.objectives.find((o) => o.kind === "safe" && !o.carrierId &&
+            Math.hypot(cam.x - o.x, cam.z - o.z) <= 2.2 && Math.abs(cam.y - eyeHeight - o.y) <= 2.5) || null;
+        }
         if (zombieMode) {
           if (zombieRound?.phase !== "live" || zombieRound.role !== "attack" || isDead() || drone.active) return null;
           return multiplayer.objectives.find((o) => o.alive && !o.rescued && !o.followerId &&
@@ -4367,6 +4444,22 @@
           if (o.kind === "hostage") {
             if (o.rescued) return;
             if (o.alive) operatorMeshQuads(list, { operatorId: "hostage", state: { x: v.x, y: v.y + EYE, z: v.z, yaw: v.yaw, pitch: 0, lean: 0, crouched: false } }, "#e8b92c");
+            return;
+          }
+          if (o.kind === "safe" || o.kind === "super-safe") {
+            const carrier = o.carrierId && (o.carrierId === multiplayer.playerId ? { state: operatorState() } : multiplayer.remotePlayers.get(o.carrierId));
+            const state = carrier?.state;
+            if (state && o.carrierId === multiplayer.playerId && !isDead() && !drone.active) return;
+            const x = state ? state.x - Math.sin(state.yaw) * .45 : v.x;
+            const y = state ? state.y - (state.crouched ? 1.05 : EYE) + .65 : v.y;
+            const z = state ? state.z - Math.cos(state.yaw) * .45 : v.z;
+            const color = o.kind === "super-safe" ? "#d9aa36" : "#59656a";
+            qb(list, x - .4, x + .4, y, y + .7, z - .3, z + .3, color);
+            qb(list, x - .2, x + .2, y + .23, y + .48, z - .32, z - .3, "#d5d9c8");
+            if (o.kind === "super-safe") for (let i = 0; i < 32; i++) {
+              const a = i * Math.PI * 2 / 32, px = x + Math.sin(a) * o.radius, pz = z + Math.cos(a) * o.radius;
+              qb(list, px - .18, px + .18, y + .02, y + .06, pz - .18, pz + .18, "#e8b92c");
+            }
             return;
           }
           qb(list, v.x - .45, v.x + .45, v.y, v.y + .35, v.z - .3, v.z + .3, "#2f3430");
@@ -4435,6 +4528,25 @@
         if (spawn) { cam.x = spawn.x; cam.y = spawn.y ?? EYE; cam.z = spawn.z; cam.yaw = spawn.yaw; cam.pitch = 0; cam.vy = 0; }
         refreshWeapons(); resetBarricades(); curSlot = "primary"; mouseDown = false; mouseAim = false;
         Object.values(weapons).forEach((w) => { if (!w.kind.held && !w.kind.melee) { w.ammo = w.kind.mag; w.reserve = w.kind.mag * 4; w.reloadEnd = 0; } });
+      }
+      function safeDeath(killerId) {
+        spectate.id = killerId;
+        safeRespawnAt = performance.now() + 5000;
+        if (drone.active) recallDrone();
+      }
+      function safeRespawn(spawn, immunityMs) {
+        safeRespawnAt = 0;
+        safeImmuneUntil = performance.now() + immunityMs;
+        interactState.id = null;
+        cancelDroneDeploy();
+        if (drone.active) recallDrone();
+        crouched = false; eyeHeight = EYE; lean = 0; spectate.id = null;
+        Object.assign(cam, spawn, { pitch: 0, vy: 0 });
+        refreshWeapons(); curSlot = "primary"; mouseDown = false; mouseAim = false;
+        Object.values(weapons).forEach((w) => { if (!w.kind.held && !w.kind.melee) { w.ammo = w.kind.mag; w.reserve = w.kind.mag * 4; w.reloadEnd = 0; } });
+        Object.keys(charges).forEach((key) => delete charges[key]);
+        drone.uses = 3; drone.cameraDestroyed = false; drone.companions = []; drone.tags.clear();
+        say("RESPAWNED · 3S DAMAGE IMMUNITY");
       }
       // Breaks the intact cells nearest the impact point regardless of their health
       function breakBarricadeCells(b, p, count) {
@@ -5253,6 +5365,10 @@
       function addDrop(drop) {
         if (!SUPPLY[drop.kind] || pickups.some((p) => p.id === drop.id)) return;
         pickups.push({ id: drop.id, kind: drop.kind, x: drop.x, y: drop.y, z: drop.z, until: 0, remote: drop.remote !== false });
+      }
+      function syncSafeDrops(drops) {
+        for (let i = pickups.length - 1; i >= 0; i--) if (pickups[i].remote) pickups.splice(i, 1);
+        drops.forEach(addDrop);
       }
       function dropTaken(message) {
         const i = pickups.findIndex((p) => p.id === message.id);
@@ -7004,6 +7120,7 @@
         };
       }
       const teamTagEls = new Map();
+      const safeTagEls = new Map();
       function updateTeamTags() {
         const mine = multiplayer.match?.team, seen = new Set();
         if (mine) multiplayer.remotePlayers.forEach((player) => {
@@ -7029,6 +7146,24 @@
           el.style.left = `${x}%`; el.style.top = `${y}%`; el.style.transform = `translate(-50%, -100%) scale(${scale.toFixed(2)})`;
         });
         teamTagEls.forEach((el, id) => { if (!seen.has(id)) { el.remove(); teamTagEls.delete(id); } });
+        const safeSeen = new Set();
+        if (safeMatch()) multiplayer.objectives.forEach((safe) => {
+          if (safe.kind !== "safe" && safe.kind !== "super-safe") return;
+          if (safe.carrierId === multiplayer.playerId) return;
+          safeSeen.add(safe.id);
+          let el = safeTagEls.get(safe.id);
+          if (!el) { el = document.createElement("div"); el.className = "field-tag marked-tag"; fieldTags.appendChild(el); safeTagEls.set(safe.id, el); }
+          const carrier = multiplayer.remotePlayers.get(safe.carrierId);
+          el.textContent = `${safe.kind === "super-safe" ? "SUPER SAFE" : carrier ? `SAFE · ${carrier.name}` : "SAFE"}${safe.timerMs === null ? "" : ` · ${clock(safe.timerMs)}`}`;
+          const dx = safe.x - renderCam.x, dy = safe.y + 2.4 - renderCam.y, dz = safe.z - renderCam.z;
+          const x1 = dx * Math.cos(cam.yaw) - dz * Math.sin(cam.yaw), z1 = dx * Math.sin(cam.yaw) + dz * Math.cos(cam.yaw);
+          const depth = z1 * Math.cos(cam.pitch) + dy * Math.sin(cam.pitch);
+          const x = 50 + (x1 / Math.max(.1, depth)) * viewScale * 50 * (canvas.clientHeight || 1) / (canvas.clientWidth || 1);
+          const y = 50 - ((dy * Math.cos(cam.pitch) - z1 * Math.sin(cam.pitch)) / Math.max(.1, depth)) * viewScale * 50;
+          el.style.display = depth > .3 && x > -5 && x < 105 && y > -5 && y < 105 ? "block" : "none";
+          el.style.left = `${x}%`; el.style.top = `${y}%`; el.style.transform = "translate(-50%, -100%)";
+        });
+        safeTagEls.forEach((el, id) => { if (!safeSeen.has(id)) { el.remove(); safeTagEls.delete(id); } });
       }
       function updateDroneTags() {
         const targets = new Map(droneTargets().map((target) => [target.id, target]));
@@ -7065,6 +7200,13 @@
         weaponHud.innerHTML = `<div style="font-size:30px;color:#d3ef59">${ammo}</div><div>${w.item.name} · ${w.item.type}</div><div>${k.held ? w.item.desc : `DMG ${w.stats.dmg} · RNG ${w.stats.rng} · MOB ${w.stats.mob}`}</div><div style="opacity:.75">${operatorInfo().name.toUpperCase()}${droneCount}${fragCount} · [${bindLabel(currentKeybinds.switchWeapon1)}] ${weapons[loadout.primary].item.name} · [${bindLabel(currentKeybinds.switchWeapon2)}] ${weapons[loadout.secondary].item.name} · [${bindLabel(currentKeybinds.switchWeapon3)}] ${weapons[loadout.gadget].item.name} · [${bindLabel(currentKeybinds.switchWeapon4)}] ${weapons[loadout.equipment].item.name} · [${bindLabel(currentKeybinds.switchWeapon5)}] ${weapons[loadout.breaching].item.name} · ELIMINATIONS ${kills}</div><div style="opacity:.75">[${bindLabel(currentKeybinds.barricade)}] BARRICADES ${barCount === Infinity ? "INF" : barCount}</div>`;
         if (multiplayer.match) {
           const players = multiplayer.match.players || [];
+          if (safeMatch()) {
+            const label = [...players].sort((a, b) => (b.kills || 0) - (a.kills || 0))
+              .map((player) => `${player.name} ${player.kills || 0}/${player.deaths || 0} ${player.health ?? 100}HP`).join(" · ");
+            scoreboardTeam1.textContent = label;
+            scoreboardTeam2.textContent = "";
+            scoreboardScore.textContent = "FREE FOR ALL";
+          } else {
           const first = players.filter((player) => player.team === 1), second = players.filter((player) => player.team === 2);
           const score = (team) => team.reduce((sum, player) => sum + (player.kills || 0), 0);
           const label = (team) => team.map((player) => `${player.name} ${player.kills || 0}/${player.deaths || 0} ${player.health ?? 100}HP`).join(" · ") || "WAITING";
@@ -7072,6 +7214,7 @@
           scoreboardTeam2.textContent = `TEAM 2 · ${label(second)}`;
           const wins = multiplayer.round?.wins || { 1: 0, 2: 0 };
           scoreboardScore.textContent = `${wins[1]} — ${wins[2]}`;
+          }
         } else if (zombieMode) {
           scoreboardTeam1.textContent = `WINS ${zombieRound.wins}`;
           scoreboardTeam2.textContent = `LOSSES ${zombieRound.losses}`;
@@ -7090,6 +7233,14 @@
       const siteName = (o) => siteLabels[o.site] || o.site;
       function updateObjectiveHud(match, round) {
         const objectives = multiplayer.objectives || [];
+        if (safeMatch()) {
+          const target = nearbyObjective();
+          const carried = objectives.find((o) => o.kind === "safe" && o.carrierId === multiplayer.playerId);
+          objectiveEl.innerHTML = carried ? `CARRYING SAFE · ${clock(carried.timerMs)} · YOU ARE MARKED` :
+            target ? `HOLD [${bindLabel(currentKeybinds.interact)}] TO CAPTURE SAFE${target.actor === multiplayer.playerId ? ` · ${Math.round(target.progress * 100)}%` : ""}` : "CAPTURE SAFES TO EARN ARMORY PACKS";
+          objectiveEl.style.display = "block";
+          return;
+        }
         if (!objectiveMatch() || !objectives.length || round.phase === "roundEnd" || round.phase === "over") { objectiveEl.style.display = "none"; return; }
         const bomb = match.mode === "defuse", defendingNow = match.team === 1;
         const role = bomb
@@ -7150,7 +7301,8 @@
         hudHealth = health; hudDead = dead;
         const mine = match.team, wonRound = round.winner === mine;
         const title = `ROUND ${round.round} OF ${round.roundsToWin * 2 - 1}`;
-        if (round.phase === "prep") roundEl.innerHTML = `${title} · PREPARATION ${clock(round.endsAt - performance.now())}<small style="display:block;font-size:13px;opacity:.8;letter-spacing:1.2px">Barrier locks both teams to their side until the timer ends</small>`;
+        if (safeMatch()) roundEl.textContent = `CAPTURE THE SAFE · FREE FOR ALL${!dead && safeImmuneUntil > performance.now() ? ` · IMMUNE ${clock(safeImmuneUntil - performance.now())}` : ""}`;
+        else if (round.phase === "prep") roundEl.innerHTML = `${title} · PREPARATION ${clock(round.endsAt - performance.now())}<small style="display:block;font-size:13px;opacity:.8;letter-spacing:1.2px">Barrier locks both teams to their side until the timer ends</small>`;
         else if (round.phase === "live") {
           const overtime = round.liveEndsAt && round.liveEndsAt <= performance.now();
           roundEl.textContent = `${title} · LIVE${round.liveEndsAt ? ` · ${overtime ? "OVERTIME" : clock(round.liveEndsAt - performance.now())}` : ""}`;
@@ -7162,7 +7314,9 @@
         updateObjectiveHud(match, round);
         const watching = dead && multiplayer.remotePlayers.get(spectate.id);
         spectateEl.style.display = dead ? "block" : "none";
-        spectateEl.innerHTML = dead ? `${watching ? `SPECTATING ${watching.name}` : "NO TEAMMATES ALIVE"}<small style="display:block;font-size:13px;opacity:.8;letter-spacing:1.2px">CLICK next teammate · RIGHT CLICK previous</small>` : "";
+        spectateEl.innerHTML = dead ? safeMatch()
+          ? `${watching ? `SPECTATING ${watching.name}` : "KILLER UNAVAILABLE"}<small style="display:block;font-size:13px">RESPAWN IN ${clock(safeRespawnAt - performance.now())}</small>`
+          : `${watching ? `SPECTATING ${watching.name}` : "NO TEAMMATES ALIVE"}<small style="display:block;font-size:13px;opacity:.8;letter-spacing:1.2px">CLICK next teammate · RIGHT CLICK previous</small>` : "";
       }
 
       function frame(now) {
@@ -7493,7 +7647,7 @@
       document.querySelector("#field-menu-leave").addEventListener("click", close);
       canvas.addEventListener("click", () => { if (fieldMenu.hidden && !locked()) canvas.requestPointerLock(); });
       canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-      document.addEventListener("mousedown", (e) => { if (running && locked() && !zombieMode && isDead() && (e.button === 0 || e.button === 2)) { spectateTarget(e.button === 0 ? 1 : -1); return; } });
+      document.addEventListener("mousedown", (e) => { if (running && locked() && !zombieMode && !safeMatch() && isDead() && (e.button === 0 || e.button === 2)) { spectateTarget(e.button === 0 ? 1 : -1); return; } });
       document.addEventListener("mousedown", (e) => {
         if (!running || !locked() || e.button !== 0) return;
         if (drone.deploying) { e.preventDefault(); return; }
@@ -7561,10 +7715,11 @@
         if (multiplayer.match && multiplayer.connected) multiplayer.socket.send(JSON.stringify({ type: "leave_match" }));
         multiplayer.match = null; multiplayer.round = null; multiplayer.objectives = []; multiplayer.remotePlayers.clear();
         freeplayMode = false; trainingDefuseMode = false; zombieMode = false; zombieRound = null; dummies = []; interactState.id = null; objectiveView.clear();
+        safeRespawnAt = 0; safeImmuneUntil = 0;
         if (locked()) document.exitPointerLock();
       }
       document.querySelector("#field-exit").addEventListener("click", () => openMenu());
-      return { close, beginRound, openOperatorMenu, updateOperatorMenu, dismissMenu, restoreOperator, say, blind, addDrop, dropTaken, remoteThrow, remoteExplosion, remotePaintSpill, remotePaintSpillUpdate, remotePaintIgnited, syncTornadoes, droneDestroyed, remoteDroneShot, remotePaint, remoteBarricade, remoteShieldImpact, operatorMeshQuads, open({ practice = false, mode = "freeplay" } = {}) {
+      return { close, beginRound, safeDeath, safeRespawn, openOperatorMenu, updateOperatorMenu, dismissMenu, restoreOperator, say, blind, addDrop, syncSafeDrops, dropTaken, remoteThrow, remoteExplosion, remotePaintSpill, remotePaintSpillUpdate, remotePaintIgnited, syncTornadoes, droneDestroyed, remoteDroneShot, remotePaint, remoteBarricade, remoteShieldImpact, operatorMeshQuads, open({ practice = false, mode = "freeplay" } = {}) {
         freeplayMode = practice;
         trainingDefuseMode = practice && mode === "defuse";
         zombieMode = practice && mode === "zombies";
@@ -7607,6 +7762,7 @@
           spectate.id = null;
         }
         refreshWeapons(); resetBarricades(); resetDummies(); curSlot = "primary"; lastT = 0;
+        if (!practice && multiplayer.match?.mode === "capture-safe") sendMatch({ type: "sync_safe_drops" });
         if (zombieMode) startZombieRound(1);
         running = true; last = performance.now(); lastRender = 0; lastHudAt = 0; requestAnimationFrame(frame);
         if (!practice && multiplayer.match && canChangeOperator()) openOperatorMenu();

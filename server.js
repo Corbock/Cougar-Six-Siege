@@ -13,7 +13,8 @@ const players = new Map();
 const parties = new Map();
 const lobbies = new Map();
 const multiplayerMaps = ["field", "harbor", "foundry"];
-const playlistMaps = Object.fromEntries(["standard", "ranked", "defuse", "rescue", "duel"].map((mode) => [mode, multiplayerMaps]));
+const playlistMaps = Object.fromEntries(["standard", "ranked", "defuse", "rescue", "duel", "capture-safe"].map((mode) => [mode, multiplayerMaps]));
+playlistMaps["capture-safe"] = ["field", "harbor"];
 const quickMatchPlaylists = ["standard", "defuse", "rescue", "duel"];
 const queueSeconds = Number(process.env.QUEUE_SECONDS || 60);
 const fullLobbySeconds = 15;
@@ -23,6 +24,7 @@ const objectivePrepSeconds = Number(process.env.OBJECTIVE_PREP_SECONDS || 30);
 const roundLiveMs = Number(process.env.ROUND_SECONDS || 180) * 1000;
 const plantMs = 5000, removeMs = 5000, defuseMs = 25000, freeMs = 3000, followLagMs = 1200;
 const interactRange = 2.5;
+const safeCaptureMs = 2000, safeTimerMs = 60000, superSafeIntervalMs = 300000, superSafeRadius = 8;
 const roundEndSeconds = 6;
 const matchOverSeconds = 8;
 const roundsToWin = 2;
@@ -74,6 +76,9 @@ const spawnXs = [-17.6, -5.9, 5.9, 17.6, 29.3];
 const spawnZ = 50.5;
 const barrierClampZ = 0.7;
 const matches = new Map();
+const safeMaps = ["field", "harbor"];
+const safeMatches = new Map();
+const safeCapacity = 10;
 const mimeTypes = {
   ".avif": "image/avif",
   ".css": "text/css; charset=utf-8",
@@ -103,6 +108,11 @@ function broadcastParty(party) {
 function broadcastOnline() {
   const message = { type: "online", count: players.size };
   players.forEach((player) => sendPlayer(player, message));
+}
+
+function broadcastSafeGames() {
+  const games = safeMaps.map((map) => ({ map, players: safeMatches.get(map)?.players.size || 0, capacity: safeCapacity }));
+  players.forEach((player) => sendPlayer(player, { type: "safe_games", games }));
 }
 
 function notifyQueue(unit, status, extra = {}) {
@@ -257,7 +267,10 @@ function sideWins(match) {
 }
 
 function publicObjectives(match, now = Date.now()) {
-  return match.objectives.map((o) => o.kind === "bomb"
+  return match.objectives.map((o) => o.kind === "safe" || o.kind === "super-safe"
+    ? { id: o.id, kind: o.kind, site: o.site, x: o.x, y: o.y, z: o.z, carrierId: o.carrierId,
+      actor: o.actor, progress: o.progress, timerMs: o.endsAt ? Math.max(0, o.endsAt - now) : null, radius: o.radius }
+    : o.kind === "bomb"
     ? { id: o.id, kind: o.kind, site: o.site, x: o.x, y: o.y, z: o.z, armed: o.armed, defuseMs: o.armed ? Math.max(0, defuseMs - (now - o.armedAt)) : defuseMs, actor: o.actor, progress: o.progress }
     : { id: o.id, kind: o.kind, site: o.site, x: o.x, y: o.y, z: o.z, alive: o.alive, health: o.health, released: o.released, followerId: o.followerId, actor: o.actor, progress: o.progress });
 }
@@ -271,7 +284,7 @@ function matchInfo(match) {
     round: match.round,
     phase: match.phase,
     phaseMs: Math.max(0, match.phaseEnd - now),
-    roundMs: match.phase === "live" ? Math.max(0, match.liveEnd - now) : 0,
+    roundMs: match.phase === "live" && Number.isFinite(match.liveEnd) ? Math.max(0, match.liveEnd - now) : 0,
     wins: sideWins(match),
     objectives: publicObjectives(match, now),
     roundsToWin
@@ -295,7 +308,7 @@ function dropLoot(match, victim) {
 }
 
 function applyDamage(match, attacker, target, amount) {
-  if (match.phase !== "live" || target.health <= 0) return;
+  if (match.phase !== "live" || target.health <= 0 || (target.immuneUntil || 0) > Date.now()) return;
   target.health = Math.max(0, target.health - amount);
   if (target.health === 0) {
     target.burning = null;
@@ -305,6 +318,11 @@ function applyDamage(match, attacker, target, amount) {
     if (participant) participant.kills++;
     target.deaths++;
     dropLoot(match, target);
+    if (match.mode === "capture-safe") {
+      target.respawnAt = Date.now() + 5000;
+      target.interact = null;
+      dropCarriedSafes(match, target, attacker.id);
+    }
   }
   const event = { type: "player_damaged", playerId: target.id, health: target.health, killerId: target.health === 0 ? attacker.id : null, killerKills: attacker.kills, deaths: target.deaths };
   for (const id of match.players) sendPlayer(players.get(id), event);
@@ -321,7 +339,7 @@ const fireZoneDuration = 5000;
 const paintConnectDistance = .95;
 const fireImmune = (player) => player.operatorId === "pyromaniac";
 function ignitePlayer(match, attacker, target, now) {
-  if (fireImmune(target) || target.health <= 0) return;
+  if (fireImmune(target) || target.health <= 0 || (target.immuneUntil || 0) > now) return;
   if (target.burning?.until > now) return;
   target.burning = { attackerId: attacker.id, until: now + fireDuration, nextTickAt: now + fireTickInterval };
   for (const id of match.players) sendPlayer(players.get(id), { type: "player_burning", playerId: target.id, burning: true });
@@ -410,7 +428,7 @@ function tickFireEffects(match, now) {
       const distance = !target?.state ? Infinity : zone.points
         ? paintPathDistance(target?.state?.x, target?.state?.z, zone.points)
         : Math.hypot(target.state.x - zone.x, target.state.z - zone.z);
-      if (!target || target.team === attacker.team || target.health <= 0 || fireImmune(target) ||
+      if (!target || target.team === attacker.team || target.health <= 0 || fireImmune(target) || (target.immuneUntil || 0) > now ||
           zone.ignitedPlayers.has(target.id) || target.burning?.until > now ||
           distance >= zone.radius) continue;
       ignitePlayer(match, attacker, target, now);
@@ -450,37 +468,46 @@ function startRound(match, type) {
   match.fireZones = new Map();
   match.toxicZones = new Map();
   match.paintPuddles = new Map();
-  match.phase = "prep";
+  match.phase = match.mode === "capture-safe" ? "live" : "prep";
   const objective = objectiveModes.has(match.mode);
   if (objective && match.round > 1) match.swapped = !match.swapped;
-  match.phaseEnd = Date.now() + (objective ? objectivePrepSeconds : prepSeconds) * 1000;
-  match.liveEnd = 0;
+  match.phaseEnd = match.mode === "capture-safe" ? Infinity : Date.now() + (objective ? objectivePrepSeconds : prepSeconds) * 1000;
+  match.liveEnd = match.mode === "capture-safe" ? Infinity : 0;
   const slots = { 1: 0, 2: 0 };
   const members = [...match.players].map((id) => players.get(id)).filter(Boolean);
   for (const player of members) {
     player.team = match.swapped ? 3 - player.group : player.group;
-    player.interact = null;
-    player.health = playerMaxHealth(player);
-    player.medkits = 3;
-    player.paintCanRemaining = 100;
-    player.lastHealAt = 0;
-    player.lastShotAt = 0;
-    player.lastFlameShotAt = 0;
-    player.burning = null;
-    player.flamethrowerExposure = null;
-    player.droneLock = null;
-    player.lastDroneShotAt = 0;
-    player.destroyedDrones = new Set();
-    player.cameraDroneDestroyed = false;
-    player.spawn = spawnPoint(player.team, slots[player.team]++, match.map);
-    player.state = { ...player.spawn, pitch: 0, crouched: false, lean: 0, droneState: null };
-    player.stateHistory = [{ at: Date.now(), state: player.state }];
+    const spawn = spawnPoint(player.team, slots[player.team]++, match.map);
+    initializeMatchPlayer(player, match, spawn);
   }
   match.objectives = buildObjectives(match, members);
+  if (match.mode === "capture-safe") match.nextSuperSafeAt = Date.now() + superSafeIntervalMs;
   const roster = members.map(({ id, name, team, operatorId, health }) => ({ id, name, team, operatorId, health }));
   for (const player of members) {
     sendPlayer(player, { type, ...matchInfo(match), team: player.team, spawn: player.spawn, players: roster });
   }
+}
+
+function initializeMatchPlayer(player, match, spawn) {
+  player.interact = null;
+  player.health = playerMaxHealth(player);
+  player.medkits = 3;
+  player.paintCanRemaining = 100;
+  player.lastHealAt = 0;
+  player.lastShotAt = 0;
+  player.lastFlameShotAt = 0;
+  player.burning = null;
+  player.flamethrowerExposure = null;
+  player.droneLock = null;
+  player.lastDroneShotAt = 0;
+  player.destroyedDrones = new Set();
+  player.cameraDroneDestroyed = false;
+  player.respawnAt = 0;
+  player.immuneUntil = 0;
+  player.spawn = spawn;
+  if (match.mode === "capture-safe") player.team = player.id;
+  player.state = { ...player.spawn, pitch: 0, crouched: false, lean: 0, droneState: null };
+  player.stateHistory = [{ at: Date.now(), state: player.state }];
 }
 
 function teamAlive(match, team) {
@@ -534,7 +561,7 @@ function settleRankedMatch(match, winner) {
 }
 
 function checkRound(match) {
-  if (match.phase !== "live") return;
+  if (match.phase !== "live" || match.mode === "capture-safe") return;
   const first = teamAlive(match, 1), second = teamAlive(match, 2);
   if (first && second) return;
   const objective = objectiveModes.has(match.mode);
@@ -544,6 +571,10 @@ function checkRound(match) {
 }
 
 function buildObjectives(match, members) {
+  if (match.mode === "capture-safe") {
+    const locations = match.map === "harbor" ? grandCanyon.sites : objectiveSites;
+    return [];
+  }
   if (!objectiveModes.has(match.mode)) return [];
   const defenders = members.filter((player) => player.team === 1).length;
   const locations = match.map === "harbor" ? grandCanyon.sites : objectiveSites;
@@ -558,6 +589,107 @@ function buildObjectives(match, members) {
 
 function feetY(state) {
   return state.y - (state.crouched ? 1.05 : 1.8);
+}
+
+function dropCarriedSafes(match, player, killerId = null) {
+  for (const safe of match.objectives) {
+    if (safe.kind !== "safe" || safe.carrierId !== player.id) continue;
+    Object.assign(safe, { x: player.state.x, y: feetY(player.state), z: player.state.z,
+      carrierId: null, lastKillerId: killerId });
+  }
+}
+
+function awardSafePacks(match, player, count, source) {
+  if (!player || player.matchId !== match.id || count <= 0) return;
+  sendPlayer(player, { type: "safe_reward", matchId: match.id, rewardId: crypto.randomUUID(), count, source });
+}
+
+function manageSafeSpawns(match, members) {
+  const locations = match.map === "harbor" ? grandCanyon.sites : objectiveSites;
+  const cap = members.length < 2 ? 0 : members.length > 2 ? Object.keys(locations).length : 1;
+  const safes = () => match.objectives.filter((o) => o.kind === "safe");
+  for (const safe of safes()) {
+    if (safes().length <= cap) break;
+    if (!safe.endsAt && !safe.carrierId) match.objectives.splice(match.objectives.indexOf(safe), 1);
+  }
+  while (safes().length < cap) {
+    const used = new Set(safes().map((o) => o.site));
+    const free = Object.keys(locations).filter((site) => !used.has(site));
+    if (!free.length) break;
+    const site = free[crypto.randomInt(free.length)];
+    match.objectives.push({ id: `safe:${site}`, kind: "safe", site, ...locations[site], home: { ...locations[site] },
+      carrierId: null, actor: null, progress: 0, endsAt: 0, lastKillerId: null });
+  }
+}
+
+function tickSafes(match, now) {
+  const members = [...match.players].map((id) => players.get(id)).filter(Boolean);
+  manageSafeSpawns(match, members);
+  for (const player of members) {
+    if (!player.respawnAt || now < player.respawnAt) continue;
+    player.respawnAt = 0;
+    player.immuneUntil = now + 3000;
+    player.health = playerMaxHealth(player);
+    player.medkits = 3;
+    player.paintCanRemaining = 100;
+    player.burning = null;
+    player.flamethrowerExposure = null;
+    player.droneLock = null;
+    player.destroyedDrones = new Set();
+    player.cameraDroneDestroyed = false;
+    player.state = { ...player.spawn, pitch: 0, crouched: false, lean: 0, droneState: null };
+    player.stateHistory = [{ at: now, state: player.state }];
+    player.lastStateAt = now;
+    sendPlayer(player, { type: "safe_respawn", spawn: player.spawn, health: player.health, immunityMs: 3000 });
+  }
+  if (now >= match.nextSuperSafeAt) {
+    match.nextSuperSafeAt = now + superSafeIntervalMs;
+    const center = match.map === "harbor" ? grandCanyon.point(255, 153) : { x: 0, z: 0 };
+    match.objectives.push({ id: "super-safe", kind: "super-safe", site: "center",
+      ...center, y: 0, radius: superSafeRadius, endsAt: now + safeTimerMs });
+  }
+  for (const safe of [...match.objectives]) {
+    if (safe.kind === "super-safe") {
+      if (now < safe.endsAt) continue;
+      const eligible = members.filter((player) => player.health > 0 &&
+        Math.hypot(player.state.x - safe.x, player.state.z - safe.z) <= safe.radius &&
+        Math.abs(feetY(player.state) - safe.y) < 2.5);
+      for (let i = eligible.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(i + 1);
+        [eligible[i], eligible[j]] = [eligible[j], eligible[i]];
+      }
+      eligible.forEach((player, index) => awardSafePacks(match, player,
+        eligible.length >= 4 ? 1 : Math.floor(4 / eligible.length) + (index < 4 % eligible.length ? 1 : 0), "super"));
+      match.objectives.splice(match.objectives.indexOf(safe), 1);
+      continue;
+    }
+    if (safe.kind !== "safe") continue;
+    if (safe.carrierId) {
+      const carrier = players.get(safe.carrierId);
+      if (carrier?.matchId === match.id && carrier.health > 0)
+        Object.assign(safe, { x: carrier.state.x, y: feetY(carrier.state), z: carrier.state.z });
+    }
+    if (safe.endsAt && now >= safe.endsAt) {
+      awardSafePacks(match, players.get(safe.carrierId || safe.lastKillerId), 1, "safe");
+      match.objectives.splice(match.objectives.indexOf(safe), 1);
+      continue;
+    }
+    if (safe.carrierId) continue;
+    const actor = members.find((player) => player.health > 0 && player.interact === safe.id &&
+      !match.objectives.some((other) => other.kind === "safe" && other.carrierId === player.id) &&
+      Math.hypot(player.state.x - safe.x, player.state.z - safe.z) <= interactRange &&
+      Math.abs(feetY(player.state) - safe.y) < 2.5);
+    if (!actor) { safe.actor = null; safe.progress = 0; continue; }
+    if (safe.actor !== actor.id) { safe.actor = actor.id; safe.since = now; }
+    safe.progress = Math.min(1, (now - safe.since) / safeCaptureMs);
+    if (safe.progress >= 1) {
+      safe.carrierId = actor.id;
+      safe.endsAt ||= now + safeTimerMs;
+      safe.actor = null;
+      safe.progress = 0;
+      actor.interact = null;
+    }
+  }
 }
 
 function tickObjectives(match, now) {
@@ -626,6 +758,7 @@ function finishMatch(match, reason) {
 }
 
 function advanceMatch(match, now) {
+  if (match.mode === "capture-safe") { tickSafes(match, now); return; }
   if (match.phase === "live" && objectiveModes.has(match.mode)) {
     tickObjectives(match, now);
     // an armed defuser keeps the round alive past the clock so it cannot be cut short
@@ -643,6 +776,14 @@ function leaveMatch(player) {
   player.matchId = null;
   player.team = null;
   if (!match) return;
+  if (match.mode === "capture-safe") {
+    dropCarriedSafes(match, player);
+    match.players.delete(player.id);
+    for (const id of match.players) sendPlayer(players.get(id), { type: "player_left", playerId: player.id });
+    if (!match.players.size) { matches.delete(match.id); safeMatches.delete(match.map); }
+    broadcastSafeGames();
+    return;
+  }
   match.players.delete(player.id);
   for (const id of match.players) sendPlayer(players.get(id), { type: "player_left", playerId: player.id });
   const remaining = [...match.players].map((id) => players.get(id)).filter(Boolean);
@@ -699,14 +840,50 @@ function createMatch(mode, teams, map) {
   });
   matches.set(match.id, match);
   startRound(match, "match_found");
+  return match;
+}
+
+function joinSafeGame(player, map) {
+  if (!safeMaps.includes(map)) return sendPlayer(player, { type: "error", message: "Choose an available Capture the Safe map." });
+  const party = player.partyCode && parties.get(player.partyCode);
+  const members = party ? [...party.members].map((id) => players.get(id)) : [player];
+  if (party && party.leader !== player.id) return sendPlayer(player, { type: "error", message: "Only the party leader can join a game." });
+  if (members.some((member) => !member || member.matchId || member.queuedMode)) return sendPlayer(player, { type: "error", message: "Every party member must be online and available." });
+  let match = safeMatches.get(map);
+  if ((match?.players.size || 0) + members.length > safeCapacity) return sendPlayer(player, { type: "error", message: "That Capture the Safe game is full." });
+  if (!match) {
+    match = createMatch("capture-safe", [[], []], map);
+    safeMatches.set(map, match);
+  }
+  const usedSlots = new Set([...match.players].map((id) => players.get(id)?.safeSpawnSlot));
+  for (const member of members) {
+    const slot = Array.from({ length: safeCapacity }, (_, index) => index).find((index) => !usedSlots.has(index));
+    usedSlots.add(slot);
+    member.safeSpawnSlot = slot;
+    member.matchId = match.id;
+    member.lobbyId = null;
+    member.queuedMode = null;
+    member.group = slot < 5 ? 1 : 2;
+    member.team = member.group;
+    member.kills = 0;
+    member.deaths = 0;
+    initializeMatchPlayer(member, match, spawnPoint(member.group, slot % 5, map));
+    match.players.add(member.id);
+  }
+  const roster = [...match.players].map((id) => players.get(id)).filter(Boolean)
+    .map(({ id, name, team, operatorId, health, kills, deaths }) => ({ id, name, team, operatorId, health, kills, deaths }));
+  for (const member of members) sendPlayer(member, { type: "match_found", ...matchInfo(match),
+    team: member.team, spawn: member.spawn, players: roster });
+  broadcastSafeGames();
 }
 
 function joinQueue(player, mode) {
   const party = player.partyCode && parties.get(player.partyCode);
   const members = party ? [...party.members] : [player.id];
-  if (ranked.configured && members.some((id) => !players.get(id)?.rankId)) return sendPlayer(player, { type: "error", message: "Every player must connect to ranked storage before queueing." });
   if (mode === "quick") mode = chooseQuickMatch(members.length);
   if (!(mode in playlistMaps)) return sendPlayer(player, { type: "error", message: "Choose a supported playlist." });
+  if (mode === "capture-safe") return sendPlayer(player, { type: "error", message: "Choose a Capture the Safe game to join." });
+  if (mode !== "capture-safe" && ranked.configured && members.some((id) => !players.get(id)?.rankId)) return sendPlayer(player, { type: "error", message: "Every player must connect to ranked storage before queueing." });
   if (player.matchId) return sendPlayer(player, { type: "error", message: "You are already in a match." });
   if (player.queuedMode) return sendPlayer(player, { type: "error", message: "Leave your current queue first." });
   if (mode === "duel" && members.length > 1) return sendPlayer(player, { type: "error", message: "1v1 is solo only. Leave your party to queue." });
@@ -942,6 +1119,12 @@ function handleMessage(player, raw) {
     return;
   }
   if (message.type === "queue") return joinQueue(player, message.mode);
+  if (message.type === "join_safe_game") return joinSafeGame(player, message.map);
+  if (message.type === "sync_safe_drops") {
+    const match = matches.get(player.matchId);
+    if (match?.mode === "capture-safe") sendPlayer(player, { type: "safe_drops", matchId: match.id, drops: [...match.drops.values()] });
+    return;
+  }
   if (message.type === "vote_map") {
     const lobby = lobbies.get(player.lobbyId);
     const map = String(message.map || "");
@@ -1056,7 +1239,7 @@ function handleMessage(player, raw) {
       return;
     }
     if (flamethrower) {
-      if (fireImmune(target)) return;
+      if (fireImmune(target) || (target.immuneUntil || 0) > now) return;
       applyDamage(match, player, target, flamethrowerDamage);
       const exposure = target.flamethrowerExposure;
       target.flamethrowerExposure = exposure && exposure.attackerId === player.id && now - exposure.lastAt <= 1100
@@ -1158,7 +1341,7 @@ function handleMessage(player, raw) {
     return;
   }
   if (message.type === "interact" && player.matchId) {
-    player.interact = message.holding === true && typeof message.id === "string" ? message.id.slice(0, 12) : null;
+    player.interact = message.holding === true && typeof message.id === "string" ? message.id.slice(0, 48) : null;
     return;
   }
   if (message.type === "shield_impact" && player.matchId) {
@@ -1531,6 +1714,7 @@ webSockets.on("connection", (socket) => {
   players.set(player.id, player);
   sendPlayer(player, { type: "welcome", playerId: player.id, name: player.name });
   broadcastOnline();
+  broadcastSafeGames();
   socket.on("message", (data) => handleMessage(player, data.toString()));
   socket.on("close", () => removePlayer(player));
   socket.on("error", () => removePlayer(player));
