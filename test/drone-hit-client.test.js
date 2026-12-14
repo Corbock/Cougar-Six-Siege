@@ -18,7 +18,7 @@ function client() {
     currentKeybinds: { sprint: "shift" }, EYE: 1.8, CROUCH_EYE: 1.05,
     colliders: [], dummies: [], projectiles: [], sent, sendMatch: (message) => sent.push(message),
     multiplayer: { match: { team: 1 }, round: { phase: "live" }, remotePlayers: new Map() },
-    curSlot: "primary", recordHit() {}, mark() {}, say() {}, showShieldImpact() {}, paintHit() {},
+    curSlot: "primary", loadout: { gadget: "medkit" }, recordHit() {}, mark() {}, say() {}, showShieldImpact() {}, paintHit() {},
     hurtDummy(dummy, damage) { dummy.hp -= damage; } };
   vm.runInNewContext(section("      const rayBox =", "      const hudMsg =") +
     section("      function trace(", "      function hurtDummy("), context);
@@ -46,15 +46,29 @@ test("shots target enemy companion or camera drones before players and stop at c
   assert.equal(sim.sent.length, 0);
 });
 
-test("practice headshots eliminate with primaries and the magnum, but not other sidearms", () => {
-  for (const [slot, id, expected] of [["primary", "mk18", 0], ["primary", "hammer", 0],
-    ["secondary", "magnum", 0], ["secondary", "p45", 60]]) {
+test("practice headshots eliminate with every weapon except the shield-mounted P45", () => {
+  for (const [slot, id] of [["primary", "mk18"], ["primary", "hammer"], ["primary", "loudwatch"],
+    ["primary", "slug-v"], ["secondary", "magnum"], ["secondary", "p45"], ["secondary", "rattler"]]) {
     const sim = client();
     sim.curSlot = slot;
     sim.dummies.push({ x: 0, z: 10, hp: 100 });
     sim.trace({ item: { id }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
-    assert.equal(sim.dummies[0].hp, expected, id);
+    assert.equal(sim.dummies[0].hp, 0, id);
   }
+  const shieldP45 = client();
+  shieldP45.curSlot = "gadget";
+  shieldP45.loadout.gadget = "shield";
+  shieldP45.dummies.push({ x: 0, z: 10, hp: 100 });
+  shieldP45.trace({ item: { id: "p45" }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(shieldP45.dummies[0].hp, 60, "The shield-mounted P45 keeps its normal damage");
+});
+
+test("the Blade of the Cougar deals 100 base damage in practice", () => {
+  const sim = client();
+  sim.cam.y = sim.renderCam.y = 1.3;
+  sim.dummies.push({ x: 0, z: 10, hp: 150 });
+  sim.trace({ item: { id: "cougar-blade", weapon: { damage: 100 } }, kind: { mult: 4 }, stats: { dmg: 5 } }, 30, 1);
+  assert.equal(sim.dummies[0].hp, 50);
 });
 
 test("shots hit zombies at their elevation rather than at ground level", () => {

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <pattern id="scales" width="64" height="64" patternUnits="userSpaceOnUse">
+      <rect width="64" height="64" fill="#202124"/>
+      <path d="M-16 32 0 8 16 32 0 56Zm32 0L32 8l16 24-16 24Zm32 0L64 8l16 24-16 24Z" fill="#34302c" stroke="#d57b36" stroke-width="2"/>
+      <path d="M0 8 16 0 32 8 16 16Zm32 0L48 0l16 8-16 8Z" fill="#5b3928" stroke="#f1a04d" stroke-width="1.5"/>
+      <path d="M-16 32 0 24 16 32M16 32l16-8 16 8M48 32l16-8 16 8" fill="none" stroke="#111315" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="256" height="256" fill="url(#scales)"/>
+</svg>

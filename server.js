@@ -761,9 +761,7 @@ function uncoveredHeadHit(state, origin, direction) {
 function isInstantHeadshotWeapon(player, kit, state = player?.state) {
   if (!state?.activeSlot) return false;
   const weaponId = kit?.[state.activeSlot];
-  if (["slug-v", "loudwatch"].includes(weaponId)) return false;
-  return state.activeSlot === "primary" ||
-    (state.activeSlot === "secondary" && kit?.secondary === "magnum");
+  return !(state.activeSlot === "gadget" && weaponId === "shield" && state.shieldActive);
 }
 
 function shootHostage(match, player, message, now, state = player.state) {
@@ -786,7 +784,7 @@ function shootHostage(match, player, message, now, state = player.state) {
   player.lastShotAt = now;
   const shieldDistance = hasActiveSniper(player, state) ? Infinity : nearestShieldHit(match, player, origin, direction, bestDistance);
   if (Number.isFinite(shieldDistance)) return relayShieldImpact(match, player, origin, direction, shieldDistance, true);
-  const amount = weaponId === "slug-v" ? 90 : weaponId === "loudwatch" ? Math.min(12, Math.max(1, damage)) :
+  const amount = weaponId === "cougar-blade" ? 100 : weaponId === "slug-v" ? 90 : weaponId === "loudwatch" ? Math.min(12, Math.max(1, damage)) :
     Math.min(55, Math.max(1, damage));
   hostageHurt(match, player, best, amount);
 }
@@ -1053,6 +1051,10 @@ function handleMessage(player, raw) {
     }
     const instantHeadshot = isInstantHeadshotWeapon(player, kit, shooterState) && uncoveredHeadHit(targetState, origin, direction);
     if (volley && activeWeaponId !== "burst3" && !instantHeadshot) return;
+    if (instantHeadshot) {
+      applyDamage(match, player, target, target.health);
+      return;
+    }
     if (flamethrower) {
       if (fireImmune(target)) return;
       applyDamage(match, player, target, flamethrowerDamage);
@@ -1066,14 +1068,10 @@ function handleMessage(player, raw) {
       }
       return;
     }
-    const specialMeleeHeadshot = ["lunchbox", "pencil-2"].includes(activeWeaponId) &&
-      uncoveredHeadHit(targetState, origin, direction);
     const appliedDamage = activeWeaponId === "slug-v" ? 90 :
       activeWeaponId === "loudwatch" ? Math.min(12, Math.max(1, damage)) :
-        activeWeaponId === "cougar-blade" ? 40 :
-          specialMeleeHeadshot ? target.health :
-            sniper && activeWeaponId === "longwatch" ? (instantHeadshot ? 100 : 75) :
-              instantHeadshot ? target.health : magnum ? 25 : Math.min(55, Math.max(1, damage));
+        activeWeaponId === "cougar-blade" ? 100 :
+          sniper && activeWeaponId === "longwatch" ? 75 : magnum ? 25 : Math.min(55, Math.max(1, damage));
     applyDamage(match, player, target, appliedDamage);
     return;
   }
@@ -1449,7 +1447,8 @@ function handleMessage(player, raw) {
       equippedPaint: validPaint(state.equippedPaint, player),
       sidearmPaint: validPaint(state.sidearmPaint, player),
       dronePaint: validPaint(state.dronePaint, player),
-      hat: ["none", "cap", "beanie", "helmet"].includes(state.hat) || rankRewardAllowed(player, rankHats.indexOf(state.hat)) ? state.hat : "none",
+      hat: Object.values(playerLoadout(player)).includes("cougar-blade") ? "ballistic" :
+        ["none", "cap", "beanie", "helmet"].includes(state.hat) || rankRewardAllowed(player, rankHats.indexOf(state.hat)) ? state.hat : "none",
       rankDivision: Math.floor((player.rankPoints || 0) / 100),
       paintSkin: weaponSkins.has(state.paintSkin) ? state.paintSkin : "none",
       equippedSkin: weaponSkins.has(state.equippedSkin) ? state.equippedSkin : "none",

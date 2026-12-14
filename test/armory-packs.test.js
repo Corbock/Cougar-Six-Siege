@@ -125,6 +125,32 @@ test("packs include every paint, finish, and keychain reward but exclude factory
   ]);
 });
 
+test("new wraps are available for every weapon and operator paint", () => {
+  const skinsSource = section("    const skins = [", "    const faceSkin =");
+  const slots = section("    const loadoutSlots = [", "    const operatorRoster =");
+  const pairs = section("    const skinUnlockKey =", "    let armorySave =");
+  const context = {
+    paintColors: [], finishes: [], keychains: [],
+    skinUnlockKey: (weaponId, skinId) => `${weaponId}:${skinId}`,
+    playerPaintUnlockKey: (skinId) => `operator:${skinId}`,
+    weaponRewardKey: (id) => `weapon:${id}`, karambitRewardKey: "weapon:karambit"
+  };
+  vm.runInNewContext(`${skinsSource}\nglobalThis.skins = skins;`, context);
+  vm.runInNewContext(`${slots}\nconst packWeapons = [...new Map(loadoutSlots.flatMap((slot) => slot.items)
+    .filter((item) => item.dmg).map((item) => [item.id, item])).values()];\n${pairs}\nglobalThis.packWeapons = packWeapons;\nglobalThis.packPairs = packPairs;`, context);
+
+  const newSkins = ["copperhead", "cold-front", "afterimage", "verdant-circuit", "night-watch"];
+  for (const id of newSkins) {
+    const skin = context.skins.find((entry) => entry.id === id);
+    assert.ok(skin, `${id} must be registered`);
+    assert.ok(fs.existsSync(skin.src), `${skin.src} must exist`);
+    assert.ok(context.packPairs.includes(`operator:${id}`), `${id} must be available as operator paint`);
+    for (const weapon of context.packWeapons)
+      assert.ok(context.packPairs.includes(`${weapon.id}:${id}`), `${id} must be available for ${weapon.id}`);
+  }
+  assert.ok(context.packWeapons.some((item) => item.id === "karambit"), "Karambit must support wraps");
+});
+
 test("each rare weapon variant has exactly one Armory reward key", () => {
   const slots = section("    const loadoutSlots = [", "    const operatorRoster =");
   const pairs = section("    const skinUnlockKey =", "    let armorySave =");
@@ -142,7 +168,7 @@ test("each rare weapon variant has exactly one Armory reward key", () => {
 
 test("CORBOK in the Armory unlocks and saves every weapon variant only", () => {
   const saved = [], rendered = [], notices = [], listeners = {};
-  const code = section("    const armoryTestCode = \"CORBOK\";",
+  const code = section("    const armoryTestCodes =",
     "    document.addEventListener(\"keydown\", handleArmoryTestCode);") +
     "    document.addEventListener(\"keydown\", handleArmoryTestCode);";
   const context = {
@@ -171,6 +197,35 @@ test("CORBOK in the Armory unlocks and saves every weapon variant only", () => {
   assert.equal(typeof listeners.keydown, "function");
 });
 
+test("WRAPSSS in the Armory unlocks every wrap and cosmetic and saves test access", () => {
+  const saved = [], rendered = [], notices = [], listeners = {};
+  const code = section("    const armoryTestCodes =", "    document.addEventListener(" + '"keydown", handleArmoryTestCode);') +
+    '    document.addEventListener("keydown", handleArmoryTestCode);';
+  const context = {
+    activeSection: "PACKS",
+    packPairs: ["weapon:karambit", "mk18:ember", "operator:ember", "paint:blue", "finish:desert", "keychain:tag"],
+    ownedWraps: new Set(), armoryTestUnlock: false, packStatusText: "",
+    saveArmory: () => saved.push(true), renderArmory: () => rendered.push(true),
+    showToast: (message) => notices.push(message),
+    document: { addEventListener: (type, listener) => { listeners[type] = listener; } }
+  };
+  vm.runInNewContext(`${code}\nglobalThis.press = handleArmoryTestCode;`, context);
+  const type = (value) => [...value].forEach((key) => context.press({ key, repeat: false }));
+
+  context.activeSection = "LOADOUT";
+  type("wrapsss");
+  assert.equal(context.armoryTestUnlock, false);
+  context.activeSection = "PACKS";
+  type("wrapsss");
+  assert.deepEqual([...context.ownedWraps].sort(), [...context.packPairs].sort());
+  assert.equal(context.armoryTestUnlock, true);
+  assert.equal(context.packStatusText, "TEST UNLOCK: all cosmetics unlocked.");
+  assert.equal(saved.length, 1);
+  assert.equal(rendered.length, 1);
+  assert.deepEqual(notices, ["ALL WRAPS AND COSMETICS UNLOCKED FOR TESTING"]);
+  assert.equal(typeof listeners.keydown, "function");
+});
+
 test("the 1,000-pack grant is revoked once while earned packs are preserved", () => {
   const initialization = section("    let armorySave =", "    const karambitUnlocked =");
   const save = section("    function saveArmory() {", "    if (armoryJustRevoked)");
@@ -183,7 +238,7 @@ test("the 1,000-pack grant is revoked once while earned packs are preserved", ()
     };
     vm.runInNewContext(`${initialization}\n${save}
       if (armoryJustReset || armoryNeedsMigration) saveArmory();
-      globalThis.state = () => ({ packs, armoryJustReset, armoryNeedsMigration, armoryJustRevoked, wraps: [...ownedWraps], rewardedMatches: [...rewardedMatches] });`, context);
+      globalThis.state = () => ({ packs, armoryJustReset, armoryNeedsMigration, armoryJustRevoked, testUnlockAll: armorySave.testUnlockAll, wraps: [...ownedWraps], rewardedMatches: [...rewardedMatches] });`, context);
     return context;
   };
   const firstLoad = createArmory(), firstState = firstLoad.state();
@@ -193,12 +248,14 @@ test("the 1,000-pack grant is revoked once while earned packs are preserved", ()
   assert.deepEqual([...firstState.wraps], []);
   assert.deepEqual([...firstState.rewardedMatches], ["match-1"]);
   assert.deepEqual(JSON.parse(stored), {
-    packs: 0, wraps: [], rewardedMatches: ["match-1"], armoryResetVersion: 1, initialPackGrantVersion: 2
+    packs: 0, wraps: [], testUnlockAll: false, rewardedMatches: ["match-1"], armoryResetVersion: 1, initialPackGrantVersion: 2
   });
   const secondLoad = createArmory();
   assert.equal(secondLoad.state().armoryJustReset, false);
   assert.equal(secondLoad.state().packs, 0);
   assert.equal(secondLoad.state().armoryNeedsMigration, false);
+  stored = JSON.stringify({ packs: 0, wraps: [], testUnlockAll: true, rewardedMatches: [], armoryResetVersion: 1, initialPackGrantVersion: 2 });
+  assert.equal(createArmory().state().testUnlockAll, true);
   stored = JSON.stringify({ packs: 1003, wraps: ["weapon:karambit"], rewardedMatches: [], armoryResetVersion: 1, initialPackGrantVersion: 1 });
   const grantSave = createArmory();
   assert.equal(grantSave.state().packs, 3);
@@ -271,6 +328,7 @@ test("operator camos, paint colors, finishes, and keychains require pack unlocks
     finishes: [{ id: "blackout", free: true }, { id: "desert" }],
     keychains: [{ id: "none" }, { id: "tag" }],
     ownedWraps: new Set(),
+    armoryTestUnlock: false,
     playerPaintUnlockKey: (skinId) => `operator:${skinId}`,
     skinUnlockKey: (weaponId, skinId) => `${weaponId}:${skinId}`,
     appearance: { paintSkin: "none" },
@@ -299,6 +357,7 @@ test("operator camos, paint colors, finishes, and keychains require pack unlocks
 test("rank rewards unlock at their highest reached tier and the rank emblem is free", () => {
   const context = {
     skins: [], ownedWraps: new Set(), appearance: { kills: 0, paintSkin: "none" }, savedPaintSkin: "none",
+    armoryTestUnlock: false,
     playerPaintUnlockKey: (id) => `operator:${id}`, skinUnlockKey: (weapon, id) => `${weapon}:${id}`,
     rankRewardPoints: null
   };

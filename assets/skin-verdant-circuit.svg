@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <pattern id="traces" width="64" height="64" patternUnits="userSpaceOnUse">
+      <rect width="64" height="64" fill="#172522"/>
+      <path d="M0 16h16v16h16V8h16M64 48H48V32H32v24H16" fill="none" stroke="#76c76c" stroke-width="3"/>
+      <path d="M0 48h8V32h8M64 16h-8v16h-8M32 0v8m0 48v8" fill="none" stroke="#378d70" stroke-width="2"/>
+      <circle cx="16" cy="16" r="4" fill="#b6e478"/>
+      <circle cx="48" cy="48" r="4" fill="#b6e478"/>
+      <circle cx="48" cy="8" r="3" fill="#46b9a2"/>
+      <circle cx="16" cy="56" r="3" fill="#46b9a2"/>
+      <path d="M27 27h10v10H27z" fill="#253d32" stroke="#84a84e" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="256" height="256" fill="url(#traces)"/>
+</svg>

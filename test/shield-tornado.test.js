@@ -41,7 +41,7 @@ test("shield window has an unobstructed opening surrounded by a solid frame", ()
 });
 
 test("first-person shield has one translucent window centered near the crosshair", () => {
-  const context = { Math, K: .06, tNow: 0, sprintPose: 0, ads: 0, skinOf: () => null, colorOf: (_w, m) => m };
+  const context = { Math, meleeWrapMaterials: {}, K: .06, tNow: 0, sprintPose: 0, ads: 0, skinOf: () => null, colorOf: (_w, m) => m };
   vm.runInNewContext(section("    function buildPolys(parts)", "    const inspector =") +
     section("      function viewmodelQuads(", "      function droneViewmodelQuads("), context);
   const parts = shieldModel().parts.map((p) => ({ ...p, k: "box" }));

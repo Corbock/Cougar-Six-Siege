@@ -359,7 +359,7 @@ test("timeouts and elimination end rounds once, then alternate indefinitely", ()
 test("every fifth completed round saves one pack for wins and losses, once per round", () => {
   const g = game(), stored = {}, notices = [];
   Object.assign(g, {
-    packs: 0, ownedWraps: new Set(["mk18:ember"]), rewardedMatches: new Set(["match-1"]),
+    packs: 0, ownedWraps: new Set(["mk18:ember"]), armoryTestUnlock: false, rewardedMatches: new Set(["match-1"]),
     packStatusText: "", localStorage: { setItem: (key, value) => { stored[key] = value; }, getItem: (key) => stored[key] || null },
     renderArmory() {}, showToast: (message) => notices.push(message), console
   });

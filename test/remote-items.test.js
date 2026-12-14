@@ -407,7 +407,7 @@ test("the drone uses the supplied GLB mesh for world and first-person models", (
 
 test("MK18's GLB magazine separates and returns during the existing reload animation", () => {
   const context = { Math, ArrayBuffer, DataView, Uint8Array, TextDecoder, K: .06, tNow: 0,
-    sprintPose: 0, ads: 0, skinOf: () => null, colorOf: (_weapon, material) => material };
+    meleeWrapMaterials: {}, sprintPose: 0, ads: 0, skinOf: () => null, colorOf: (_weapon, material) => material };
   vm.runInNewContext(section("    function buildPolys(parts)", "    const inspector =") +
     section("    function parseMk18Glb(buffer)", "    const inspector =") +
     section("      function viewmodelQuads(", "      function droneViewmodelQuads("), context);
@@ -432,7 +432,7 @@ test("MK18's GLB magazine separates and returns during the existing reload anima
 
 test("Longwatch reload reaches to the right-side bolt and returns to the trigger", () => {
   const context = { Math, ArrayBuffer, DataView, Uint8Array, TextDecoder, K: .06, tNow: 0,
-    sprintPose: 0, ads: 0, skinOf: () => null, colorOf: (_weapon, material) => material };
+    meleeWrapMaterials: {}, sprintPose: 0, ads: 0, skinOf: () => null, colorOf: (_weapon, material) => material };
   vm.runInNewContext(section("    const box = (cx", "    const finishes =") +
     section("    function buildPolys(parts)", "    const inspector =") +
     section("      function viewmodelQuads(", "      function droneViewmodelQuads("), context);
@@ -521,6 +521,7 @@ test("equipping the Cougar Blade fills all loadout slots and replacing it restor
     globalThis.selectItem = setLoadoutItem; globalThis.slots = loadoutSlots;
     globalThis.maxHealth = loadoutMaxHealth;`, context);
   const blade = context.slots[0].items.find((item) => item.id === "cougar-blade");
+  assert.equal(blade.weapon.damage, 100);
   context.selectItem(context.slots[0], blade);
   assert.ok(Object.values(context.loadout).every((id) => id === "cougar-blade"));
   assert.equal(context.maxHealth(), 300);
@@ -692,7 +693,46 @@ test("finish colors affect every item model without changing special factory mat
   sim.droneWorldQuads(drone, { x: 0, y: 0, z: 0, yaw: 0 }, 1);
   assert.ok(drone.some((quad) => quad.color === "#b49c68"), "Deployed drone should retain its color");
   assert.equal(sim.finishMaterialColor("karambit", "karambitBlade", 0), sim.materials.karambitBlade);
-  assert.equal(sim.finishMaterialColor("karambit", "karambitBlade", 1, true), "#b49c68");
+  assert.equal(sim.finishMaterialColor("karambit", "karambitBlade", 1, true), sim.materials.karambitBlade);
+  assert.equal(sim.finishMaterialColor("karambit", "karambitBrass", 1, true), "#b49c68");
+});
+
+test("rank finishes use the same accents as ordinary finishes when a weapon camo is equipped", () => {
+  const sim = simulation();
+  sim.finishes.push({ id: "rank-gold", c: "#efc94e", rankNeed: 600 });
+  const rankFinishSurface = vm.runInNewContext("rankFinishSurface", sim);
+  for (const [id, body, accent] of [["vector", "body", "metal"], ["karambit", "karambitBlade", "karambitBrass"],
+    ["crowbar", "metal", "edge"], ["lunchbox", "metal", "accent"], ["pencil-2", "red", "metal"],
+    ["cougar-blade", "glass", "edge"]]) {
+    assert.equal(rankFinishSurface(id, body, 2, true), false, id);
+    assert.equal(rankFinishSurface(id, accent, 2, true), true, id);
+    assert.equal(sim.finishMaterialColor(id, accent, 2, true), "#efc94e", id);
+  }
+});
+
+test("weapon wraps and shiny rank accents render together in both weapon views", () => {
+  const sim = simulation();
+  sim.finishes.push({ id: "rank-gold", c: "#efc94e", rankNeed: 600 });
+  Object.assign(sim, { skinOf: () => sim.testSkin, selectedPaintSkin: () => null, paintColor: () => "#f6df35",
+    K: .06, sprintPose: 0, ads: 0 });
+  vm.runInNewContext(section("      const colorOf = ", "      function buildWeapon(") +
+    "\nglobalThis.colorOf = colorOf;\n" +
+    section("      function viewmodelQuads(", "      function droneViewmodelQuads("), sim);
+  const state = { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "breaching" };
+  for (const id of ["vector", "sledgehammer", "karambit", "crowbar", "lunchbox", "pencil-2", "cougar-blade"]) {
+    const world = [];
+    sim.worldItemQuads(world, id, state, .28, "#f6df35", { finish: 2, skin: "test-skin" });
+    assert.ok(world.some((quad) => quad.skin === sim.testSkin && quad.uv), `${id} world wrap`);
+    assert.ok(world.some((quad) => quad.color === "#efc94e" && quad.shiny && !quad.skin), `${id} world accent`);
+    const parts = vm.runInNewContext(`modelDefs[${JSON.stringify(id)}].parts`, sim);
+    const polys = sim.buildPolys(parts), points = polys.flatMap((poly) => poly.v);
+    const mid = [0, 1, 2].map((axis) => (Math.min(...points.map((point) => point[axis])) + Math.max(...points.map((point) => point[axis]))) / 2);
+    const weapon = { item: { id, dmg: 1 }, kind: {}, cfg: { finish: 2, skin: "test-skin", keychain: "none" },
+      mid, polys, magPolys: [], kick: 0, rear: 0, reloadEnd: 0, flash: 0 };
+    const view = sim.viewmodelQuads(weapon, false);
+    assert.ok(view.some((quad) => quad.skin === sim.testSkin && quad.uv), `${id} first-person wrap`);
+    assert.ok(view.some((quad) => quad.color === "#efc94e" && quad.shiny && !quad.skin), `${id} first-person accent`);
+  }
 });
 
 test("rank cosmetics render glass, helmets, and current-division emblems", () => {
@@ -753,11 +793,14 @@ test("sniper variants have no floating tank rings behind the receiver", () => {
 
 test("operator faces use the texture and hats are cosmetic geometry", () => {
   const sim = simulation(), state = { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, droneState: true };
-  const plain = [], cap = [];
+  const plain = [], cap = [], ballistic = [];
   sim.operatorMeshQuads(plain, { operatorId: "custom", state }, "#ffffff");
   sim.operatorMeshQuads(cap, { operatorId: "custom", state: { ...state, hat: "cap" } }, "#ffffff");
+  sim.operatorMeshQuads(ballistic, { operatorId: "custom", state: { ...state, hat: "ballistic" } }, "#ffffff");
   assert.ok(plain.some((quad) => quad.skin === sim.faceSkin && quad.uv.length === 4));
   assert.ok(cap.length > plain.length);
+  assert.ok(ballistic.length > plain.length);
+  assert.ok(ballistic.some((quad) => quad.shiny && ["#6f7378", "#8a8f94", "#4f5358"].includes(quad.color)));
   assert.equal(plain.some((quad) => quad.color === "#302722" || quad.color === "#754f45"), false);
 });
 

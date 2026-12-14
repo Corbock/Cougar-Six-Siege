@@ -20,6 +20,7 @@ function shooting() {
     state: { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary" } };
   const context = { Math, Number, String, Date: { now: () => now }, players: new Map([[target.id, target]]),
     matches: new Map([["match", { phase: "live" }]]), operatorKits: {},
+    flamethrowerDamage: 7, flamethrowerRange: 10,
     playerLoadout: (player) => player.operatorId === "custom" ? player.customLoadout : {},
     hasActiveSniper: (player, state) => state.activeSlot === "primary" &&
       ["longwatch", "cmr", "loudwatch"].includes(player.customLoadout.primary),
@@ -57,14 +58,23 @@ test("operators can only be changed during an active match's preparation phase",
   assert.equal(player.operatorId, "custom");
 });
 
-test("only primaries and the magnum eliminate on uncovered headshots", () => {
-  for (const [slot, secondary, expected] of [["primary", "p45", 0], ["secondary", "magnum", 0], ["secondary", "p45", 80], ["secondary", "rattler", 80]]) {
+test("all weapons eliminate on uncovered headshots except the shield-mounted P45", () => {
+  for (const [slot, weapon, slotId] of [["primary", "mk18", "primary"], ["primary", "f451", "primary"], ["primary", "slug-v", "primary"],
+    ["primary", "loudwatch", "primary"], ["secondary", "magnum", "secondary"],
+    ["secondary", "p45", "secondary"], ["secondary", "rattler", "secondary"],
+    ["breaching", "lunchbox", "breaching"]]) {
     const sim = shooting();
     sim.shooter.state.activeSlot = slot;
-    sim.shooter.customLoadout.secondary = secondary;
+    sim.shooter.customLoadout[slotId] = weapon;
     sim.fire();
-    assert.equal(sim.target.health, expected, `${slot} ${secondary}`);
+    assert.equal(sim.target.health, 0, `${slot} ${weapon}`);
   }
+  const shieldP45 = shooting();
+  shieldP45.shooter.state.activeSlot = "gadget";
+  shieldP45.shooter.state.shieldActive = true;
+  shieldP45.shooter.customLoadout.gadget = "shield";
+  shieldP45.fire();
+  assert.equal(shieldP45.target.health, 80, "The shield P45 keeps its normal damage on a head hit");
   const wounded = shooting();
   wounded.target.health = 35;
   wounded.shooter.state.activeSlot = "primary";
@@ -115,7 +125,7 @@ test("Longwatch takes two body hits or one uncovered headshot, including beyond 
   exactHeadDamage.target.state.z = 150;
   exactHeadDamage.target.health = 150;
   exactHeadDamage.fire();
-  assert.equal(exactHeadDamage.target.health, 50, "A Longwatch headshot deals exactly 100 damage at any range");
+  assert.equal(exactHeadDamage.target.health, 0, "Longwatch headshots eliminate even high-health targets");
 
   const otherWeapon = shooting();
   otherWeapon.target.state.z = 150;
@@ -149,21 +159,30 @@ test("Horn Chopper accepts its faster 50 ms server cadence without speeding up o
   assert.equal(rifle.target.health, 80);
 });
 
-test("Slug V, Loudwatch, Cougar Blade, and melee variants use their special damage rules", () => {
+test("special weapons retain body damage while headshots remain lethal", () => {
   const slug = shooting();
   slug.shooter.customLoadout.primary = "slug-v";
+  slug.shooter.state.y = 1.3;
   slug.fire();
   assert.equal(slug.target.health, 10);
 
   const loudwatch = shooting();
   loudwatch.shooter.customLoadout.primary = "loudwatch";
+  loudwatch.shooter.state.y = 1.3;
   loudwatch.fire();
-  assert.equal(loudwatch.target.health, 88, "Loudwatch stays low damage and cannot headshot");
+  assert.equal(loudwatch.target.health, 88, "Loudwatch keeps its low body damage");
 
   const blade = shooting();
   blade.shooter.customLoadout.primary = "cougar-blade";
+  blade.target.health = 150;
+  blade.shooter.state.y = 1.3;
   blade.fire();
-  assert.equal(blade.target.health, 60);
+  assert.equal(blade.target.health, 50, "Cougar Blade deals 100 base damage to the body");
+
+  const bladeHeadshot = shooting();
+  bladeHeadshot.shooter.customLoadout.primary = "cougar-blade";
+  bladeHeadshot.fire();
+  assert.equal(bladeHeadshot.target.health, 0);
 
   const lunchbox = shooting();
   lunchbox.shooter.state.activeSlot = "breaching";

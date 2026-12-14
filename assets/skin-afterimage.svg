@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <pattern id="glitch" width="64" height="64" patternUnits="userSpaceOnUse">
+      <rect width="64" height="64" fill="#211b27"/>
+      <path d="M0 8h64M0 31h64M0 54h64" stroke="#392b40" stroke-width="2"/>
+      <path d="M4 13h20v5H4zm31 0h25v5H35zM14 37h30v5H14zm38 0h12v5H52zM0 59h12v4H0zm24 0h34v4H24z" fill="#e54983"/>
+      <path d="M24 13h4v5h-4zm7 24h4v5h-4zM8 59h4v4H8z" fill="#ffb347"/>
+      <path d="M0 25h9v3H0zm45 0h19v3H45zM0 49h17v3H0zm43 0h21v3H43z" fill="#7f4ba4"/>
+      <path d="M28 0v8m8 10v13M7 42v7m37 4v6" stroke="#f17ca5" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="256" height="256" fill="url(#glitch)"/>
+</svg>

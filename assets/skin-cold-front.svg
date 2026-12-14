@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <pattern id="frost" width="64" height="64" patternUnits="userSpaceOnUse">
+      <rect width="64" height="64" fill="#172a35"/>
+      <path d="M32 6v28m-12-21 24 14m0-14L20 27M32 34v24m-10-6 10-7 10 7m-28-28h18m12 0h8M6 48h18m16 0h18" fill="none" stroke="#62bad0" stroke-width="3" stroke-linecap="square"/>
+      <path d="m32 4 4 6-4 3-4-3Zm0 56 4-6-4-3-4 3ZM4 48l6-4 3 4-3 4Zm56 0-6-4-3 4 3 4Z" fill="#b7eced"/>
+      <circle cx="32" cy="34" r="3" fill="#e2f6ef"/>
+      <path d="M0 16h10m44 32h10M16 0v8m32 48v8" stroke="#315d70" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="256" height="256" fill="url(#frost)"/>
+</svg>

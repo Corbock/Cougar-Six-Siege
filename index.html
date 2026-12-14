@@ -1390,7 +1390,7 @@
           weapon: { rate: 2.8, mag: 3, reload: 2.3, mult: 2, loudwatch: true } },
         { id: "f451", name: "F 451", family: "Flamethrower", type: "FLAMETHROWER", desc: "Continuous close-range flame stream that drains fuel while firing.", dmg: 7, rng: 3, mob: 3, presetOnly: true }
         ,{ id: "cougar-blade", name: "Blade of the Cougar", family: "Knife", type: "KARAMBIT", desc: "A blue unicorn-horn sword that marks its wielder, triples health, and decimates builds with wide swings.", dmg: 8, rng: 5, mob: 2, rarePack: true,
-          weapon: { damage: 40, cougarBlade: true } }
+          weapon: { damage: 100, cougarBlade: true } }
       ] },
       { id: "secondary", label: "SECONDARY", stats: true, items: [
         { id: "p45", name: "P45 Sidearm", family: "Pistol", type: "PISTOL", desc: "Accurate and quick to draw.", dmg: 4, rng: 5, mob: 9 },
@@ -1401,7 +1401,7 @@
         { id: "blunder-b", name: "Blunder B", family: "Shotgun", type: "SHOTGUN", desc: "A compact cone-muzzled shotgun with a tight spread and quick reload.", dmg: 5, rng: 3, mob: 8,
           weapon: { rate: 2.4, mag: 4, reload: 1.15, pellets: 6, spread: .025, damage: 3 } },
         { id: "cougar-blade", name: "Blade of the Cougar", family: "Knife", type: "KARAMBIT", desc: "A blue unicorn-horn sword that marks its wielder, triples health, and decimates builds with wide swings.", dmg: 8, rng: 5, mob: 2, rarePack: true,
-          weapon: { damage: 40, cougarBlade: true } }
+          weapon: { damage: 100, cougarBlade: true } }
       ] },
       { id: "gadget", label: "GADGET", items: [
         { id: "shield", name: "Ballistic Shield", type: "DEFENSE", desc: "Deployable cover that absorbs incoming fire." },
@@ -1411,7 +1411,7 @@
         { id: "paint-can", name: "Paint Can", type: "PAINT CAN", desc: "Pour white paint that can be ignited by flames.", presetOnly: true },
         { id: "medkit", name: "Field Medkit", type: "SUPPORT", desc: "Restore 50 health. Three charges per round." },
         { id: "cougar-blade", name: "Blade of the Cougar", family: "Knife", type: "KARAMBIT", desc: "A blue unicorn-horn sword that marks its wielder, triples health, and decimates builds with wide swings.", dmg: 8, rng: 5, mob: 2, rarePack: true,
-          weapon: { damage: 40, cougarBlade: true } }
+          weapon: { damage: 100, cougarBlade: true } }
       ] },
       { id: "equipment", label: "EQUIPMENT", items: [
         { id: "frag", name: "Frag Grenade", family: "Hand Grenade", type: "LETHAL", desc: "Timed explosive for clearing cover." },
@@ -1423,7 +1423,7 @@
         { id: "claymore", name: "Proximity Mine", type: "LETHAL", desc: "Detonates when an enemy crosses its sensor." },
         { id: "molotov", name: "Molotov Cocktail", type: "INCENDIARY", desc: "Ignites an area and burns enemies who remain in the flames.", presetOnly: true }
         ,{ id: "cougar-blade", name: "Blade of the Cougar", family: "Knife", type: "KARAMBIT", desc: "A blue unicorn-horn sword that marks its wielder, triples health, and decimates builds with wide swings.", dmg: 8, rng: 5, mob: 2, rarePack: true,
-          weapon: { damage: 40, cougarBlade: true } }
+          weapon: { damage: 100, cougarBlade: true } }
       ] },
       { id: "breaching", label: "BREACHING", stats: true, items: [
         { id: "sledgehammer", name: "Sledgehammer", family: "Blunt Melee", type: "MELEE", desc: "Heavy close-range tool for smashing barriers.", dmg: 8, rng: 1, mob: 4 },
@@ -1435,7 +1435,7 @@
         { id: "pencil-2", name: "#2 Pencil", family: "Knife", type: "KARAMBIT", desc: "I heard he once finished three assignments in a lunch line with a lucky Pencil.", dmg: 8, rng: 1, mob: 9, rarePack: true,
           weapon: { damage: 45, meleeHeadshot: true } },
         { id: "cougar-blade", name: "Blade of the Cougar", family: "Knife", type: "KARAMBIT", desc: "A blue unicorn-horn sword that marks its wielder, triples health, and decimates builds with wide swings.", dmg: 8, rng: 5, mob: 2, rarePack: true,
-          weapon: { damage: 40, cougarBlade: true } }
+          weapon: { damage: 100, cougarBlade: true } }
       ] }
     ];
     const operatorRoster = [
@@ -1489,6 +1489,7 @@
       }
       if (selectedOperatorId === "custom") Object.assign(customLoadout, loadout);
     }
+    const loadoutHasCougarBlade = () => Object.values(loadout).includes("cougar-blade");
     const loadoutMaxHealth = () => Object.values(loadout).includes("cougar-blade") ? 300 : 100;
     const persistLoadout = () => {
       if (selectedOperatorId !== "custom") operatorLoadouts[selectedOperatorId] = { ...loadout };
@@ -1795,7 +1796,10 @@
       { id: "tiger-stripe", name: "Tiger Stripe", src: "assets/skin-tiger-stripe.jpg" },
       { id: "circuit", name: "Circuit", src: "assets/skin-circuit.jpg" },
       { id: "ember", name: "Ember", src: "assets/skin-ember.jpg" },
+      { id: "copperhead", name: "Copperhead", src: "assets/skin-copperhead.svg" },
       { id: "cold-front", name: "Cold Front", src: "assets/black-ice.jpeg" },
+      { id: "afterimage", name: "Afterimage", src: "assets/skin-afterimage.svg" },
+      { id: "verdant-circuit", name: "Verdant Circuit", src: "assets/skin-verdant-circuit.svg" },
       { id: "night-watch", name: "Night Watch", src: "assets/skin-night-watch.JPEG" }
     ];
     const faceSkin = { id: "operator-face", img: null };
@@ -1859,7 +1863,7 @@
     try { Object.assign(usage, JSON.parse(localStorage.getItem("c6-usage") || "{}")); } catch (error) {}
     const hitsWith = (id) => usage[id] || 0;
     const packWeapons = [...new Map(loadoutSlots.flatMap((slot) => slot.items)
-      .filter((item) => item.dmg && item.packCamos !== false).map((item) => [item.id, item])).values()];
+      .filter((item) => item.dmg).map((item) => [item.id, item])).values()];
     const skinUnlockKey = (weaponId, skinId) => `${weaponId}:${skinId}`;
     const playerPaintUnlockKey = (skinId) => `operator:${skinId}`;
     const karambitRewardKey = "weapon:karambit";
@@ -1873,7 +1877,7 @@
       ...new Set(loadoutSlots.flatMap((slot) => slot.items).filter((item) => item.rarePack).map((item) => weaponRewardKey(item.id))),
       karambitRewardKey
     ];
-    let armorySave = { packs: 0, wraps: [], rewardedMatches: [], armoryResetVersion: 1, initialPackGrantVersion: 2 };
+    let armorySave = { packs: 0, wraps: [], testUnlockAll: false, rewardedMatches: [], armoryResetVersion: 1, initialPackGrantVersion: 2 };
     let armoryJustReset = false;
     let armoryNeedsMigration = false;
     let armoryJustRevoked = false;
@@ -1887,6 +1891,7 @@
         packs: Math.max(0, (armoryJustReset ? 0 : Number.isSafeInteger(saved.packs) ? Math.max(0, saved.packs) : 0) -
           (armoryJustRevoked ? 1000 : 0)),
         wraps: armoryJustReset ? [] : Array.isArray(saved.wraps) ? saved.wraps.filter((key) => packPairs.includes(key)) : [],
+        testUnlockAll: !armoryJustReset && saved.testUnlockAll === true,
         rewardedMatches: Array.isArray(saved.rewardedMatches) ? saved.rewardedMatches.filter((id) => typeof id === "string") : [],
         armoryResetVersion: 1,
         initialPackGrantVersion: 2
@@ -1895,9 +1900,10 @@
       console.warn("Could not load Armory progress:", error);
       armoryJustReset = true;
       armoryNeedsMigration = true;
-      armorySave = { packs: 0, wraps: [], rewardedMatches: [], armoryResetVersion: 1, initialPackGrantVersion: 2 };
+      armorySave = { packs: 0, wraps: [], testUnlockAll: false, rewardedMatches: [], armoryResetVersion: 1, initialPackGrantVersion: 2 };
     }
     let packs = armorySave.packs;
+    let armoryTestUnlock = armorySave.testUnlockAll;
     const ownedWraps = new Set(armorySave.wraps);
     const rewardedMatches = new Set(armorySave.rewardedMatches);
     const karambitUnlocked = () => ownedWraps.has(karambitRewardKey);
@@ -1928,11 +1934,11 @@
       if (loadout.breaching === "karambit") loadout.breaching = "sledgehammer";
     }
     const paintSkinUnlocked = (skin) => ownedWraps.has(playerPaintUnlockKey(skin.id));
-    const rankRewardUnlocked = (reward) => reward.rankNeed !== undefined && rankRewardPoints !== null && rankRewardPoints >= reward.rankNeed;
+    const rankRewardUnlocked = (reward) => armoryTestUnlock || reward.rankNeed !== undefined && rankRewardPoints !== null && rankRewardPoints >= reward.rankNeed;
     const paintColorUnlocked = (color) => color.free || ownedWraps.has(`paint:${color.id}`) || rankRewardUnlocked(color);
     const finishUnlocked = (finish) => finish.free || ownedWraps.has(`finish:${finish.id}`) || rankRewardUnlocked(finish);
     const keychainUnlocked = (keychain) => keychain.id === "none" || keychain.free || ownedWraps.has(`keychain:${keychain.id}`);
-    const hatUnlocked = (hat) => hat.rankNeed === undefined ? hat.need <= appearance.kills : rankRewardUnlocked(hat);
+    const hatUnlocked = (hat) => armoryTestUnlock || (hat.rankNeed === undefined ? hat.need <= appearance.kills : rankRewardUnlocked(hat));
     if (skins.some((skin) => skin.id === savedPaintSkin && paintSkinUnlocked(skin))) appearance.paintSkin = savedPaintSkin;
     const skinUnlocked = (skin, id) => ownedWraps.has(id === "operator" ?
       playerPaintUnlockKey(skin.id) : skinUnlockKey(id, skin.id));
@@ -2080,8 +2086,12 @@
       crowbar: "metal", lunchbox: "metal", drone: "droneBodyGray", "camera-drone": "droneBodyGray",
       medkit: "medkitWhite", "paint-can": "canBody"
     };
-    const rankFinishSurface = (itemId, material, finishIndex) => finishes[finishIndex]?.rankNeed !== undefined &&
-      (material === "body" || material === "mk18Body" || material === finishMaterialRoles[itemId]);
+    const meleeWrapMaterials = { karambit: "karambitBlade", "pencil-2": "red", "cougar-blade": "glass", crowbar: "metal", lunchbox: "metal" };
+    const meleeFinishAccents = { karambit: "karambitBrass", "pencil-2": "metal", "cougar-blade": "edge", crowbar: "edge", lunchbox: "accent" };
+    const weaponWrapSurface = (itemId, material) => material === "body" || material === "mk18Body" || material === meleeWrapMaterials[itemId];
+    const rankFinishSurface = (itemId, material, finishIndex, hasSkin = false) => finishes[finishIndex]?.rankNeed !== undefined &&
+      (hasSkin ? material === (meleeFinishAccents[itemId] || "metal") :
+        material === "body" || material === "mk18Body" || material === finishMaterialRoles[itemId]);
     const rankPaintTargets = new Map();
     function rankPaintSurface(itemId, material, color) {
       if (!paintColors.some((entry) => entry.rankNeed !== undefined && entry.c === color)) return false;
@@ -2102,9 +2112,9 @@
       rankTiers[Math.floor(Math.max(0, Math.min(14, division ?? Math.floor(((typeof rankPoints === "undefined" ? 0 : rankPoints) || 0) / 100))) / 3)][1] : charm.color;
     function finishMaterialColor(itemId, material, finishIndex, hasSkin = false) {
       const finish = finishes[finishIndex] || finishes[0];
+      if (hasSkin) return material === (meleeFinishAccents[itemId] || "metal") ? finish.c : materials[material];
       if (rankFinishSurface(itemId, material, finishIndex)) return finish.c;
       if (finishIndex !== 0 && material === finishMaterialRoles[itemId]) return finish.c;
-      if (hasSkin) return material === "metal" ? finish.c : materials[material];
       if (material === "body" || (finishIndex !== 0 && material === "mk18Body")) return finish.c;
       return materials[material];
     }
@@ -2113,7 +2123,7 @@
       const polys = [];
       const add = (v, m, c) => {
         const poly = { v, m, c };
-        if (m === "body" || m === "paint" || m === "mk18Body" || m === "mk18Orange") {
+        if (m === "body" || m === "paint" || m === "mk18Body" || m === "mk18Orange" || Object.values(meleeWrapMaterials).includes(m)) {
           const a = v[1].map((q, i) => q - v[0][i]), b = v[2].map((q, i) => q - v[0][i]);
           const n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]].map(Math.abs);
           const axis = n.indexOf(Math.max(...n));
@@ -2478,21 +2488,22 @@
         if (n[0] * (mid[0] - c[0]) + n[1] * (mid[1] - c[1]) + n[2] * (mid[2] - c[2]) < 0) n = n.map((q) => -q);
         const nl = Math.hypot(...n) || 1;
         if (n[2] / nl <= 0) return;
-        const rankFinish = rankFinishSurface(item.id, poly.m, cfg.finish);
+        const rankFinish = rankFinishSurface(item.id, poly.m, cfg.finish, Boolean(skin));
         const shiny = rankFinish || rankPaintSurface(item.id, poly.m, paintColor(item));
         draw.push({ v, uv: poly.uv, z: mid[2], shade: .5 + .6 * Math.max(0, (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / (nl * ll)), m: poly.m, shiny, glass: rankFinish && finishes[cfg.finish].glass });
       });
       draw.sort((p, q) => p.z - q.z);
       ctx.lineJoin = "round"; ctx.lineWidth = .8;
       draw.forEach((d) => {
-        const hex = color(d.m), ch = [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * Math.min(1.3, d.shade + (d.shiny ? Math.pow(Math.max(0, d.shade - .7), 3) : 0))));
+        const hex = color(d.m), shine = d.shiny ? 150 * Math.pow(Math.max(0, (d.shade - .5) / .6), 6) : 0;
+        const ch = [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * d.shade + shine));
         const fill = `rgb(${ch.map((q) => Math.min(255, q)).join(",")})`;
         ctx.beginPath();
         d.v.forEach((q, i) => { const f = 36 / (36 - q[2]); const x = w / 2 + q[0] * s * f, y = h * .5 - q[1] * s * f; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
         ctx.closePath();
         ctx.fillStyle = fill; ctx.strokeStyle = fill; ctx.globalAlpha = d.glass ? .5 : 1; ctx.fill(); ctx.stroke(); ctx.globalAlpha = 1;
         const surfaceSkin = (d.m === "paint" || d.m === "mk18Orange") && item.dmg && !rankPaintSurface(item.id, d.m, paintColor(item)) ? selectedPaintSkin() :
-          (d.m === "body" || d.m === "mk18Body") && !d.shiny ? skin : null;
+          weaponWrapSurface(item.id, d.m) && !rankFinishSurface(item.id, d.m, cfg.finish, Boolean(skin)) ? skin : null;
         const sc = surfaceSkin && d.uv && affineFromUv(d.uv, d.v.map((q) => { const f = 36 / (36 - q[2]); return [w / 2 + q[0] * s * f, h * .5 - q[1] * s * f]; }));
         if (sc) {
           ctx.save();
@@ -2523,7 +2534,8 @@
       const ctx = canvas.getContext("2d"), quads = [];
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       fieldView.operatorMeshQuads(quads, { operatorId: selectedOperatorId,
-        state: { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, droneState: true, hat: appearance.hat } }, "#667653");
+        state: { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, droneState: true,
+          hat: loadoutHasCougarBlade() ? "ballistic" : appearance.hat } }, "#667653");
       const yaw = -.3, c = Math.cos(yaw), s = Math.sin(yaw), scale = Math.min(w * .85, h * .85) / 2.25;
       const project = ([x, y, z]) => [w / 2 + (x * c + z * s) * scale, h * .91 - y * scale];
       quads.sort((a, b) => a.pts.reduce((sum, p) => sum + p[2] * c - p[0] * s, 0) / a.pts.length -
@@ -2720,7 +2732,7 @@
     function saveArmory() {
       try {
         localStorage.setItem("c6-armory", JSON.stringify({
-          packs, wraps: [...ownedWraps], rewardedMatches: [...rewardedMatches].slice(-80),
+          packs, wraps: [...ownedWraps], testUnlockAll: armoryTestUnlock, rewardedMatches: [...rewardedMatches].slice(-80),
           armoryResetVersion: 1, initialPackGrantVersion: 2
         }));
         return true;
@@ -2950,7 +2962,7 @@
       return awardArmoryPack("ZOMBIES REWARD: one Armory Pack added.", "ZOMBIES · 1 ARMORY PACK EARNED");
     }
     packOpenButton.addEventListener("click", openArmoryPack);
-    const armoryTestCode = "CORBOK";
+    const armoryTestCodes = { CORBOK: "weapon variants", WRAPSSS: "all cosmetics" };
     let armoryCodeBuffer = "";
     function handleArmoryTestCode(event) {
       if (activeSection !== "PACKS") {
@@ -2958,18 +2970,20 @@
         return;
       }
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.key.length !== 1) return;
-      armoryCodeBuffer = (armoryCodeBuffer + event.key.toUpperCase()).slice(-armoryTestCode.length);
-      if (armoryCodeBuffer !== armoryTestCode) return;
+      armoryCodeBuffer = (armoryCodeBuffer + event.key.toUpperCase()).slice(-7);
+      if (!armoryTestCodes[armoryCodeBuffer]) return;
+      const unlockType = armoryTestCodes[armoryCodeBuffer];
       armoryCodeBuffer = "";
-      const variantKeys = packPairs.filter((key) => key.startsWith("weapon:"));
-      const newlyUnlocked = variantKeys.some((key) => !ownedWraps.has(key));
-      variantKeys.forEach((key) => ownedWraps.add(key));
+      const unlockKeys = unlockType === "all cosmetics" ? packPairs : packPairs.filter((key) => key.startsWith("weapon:"));
+      const newlyUnlocked = unlockKeys.some((key) => !ownedWraps.has(key)) || unlockType === "all cosmetics" && !armoryTestUnlock;
+      unlockKeys.forEach((key) => ownedWraps.add(key));
+      if (unlockType === "all cosmetics") armoryTestUnlock = true;
       if (newlyUnlocked) {
-        packStatusText = "TEST UNLOCK: all weapon variants unlocked.";
+        packStatusText = unlockType === "all cosmetics" ? "TEST UNLOCK: all cosmetics unlocked." : "TEST UNLOCK: all weapon variants unlocked.";
         saveArmory();
         renderArmory();
       }
-      showToast("ALL WEAPON VARIANTS UNLOCKED FOR TESTING");
+      showToast(unlockType === "all cosmetics" ? "ALL WRAPS AND COSMETICS UNLOCKED FOR TESTING" : "ALL WEAPON VARIANTS UNLOCKED FOR TESTING");
     }
     document.addEventListener("keydown", handleArmoryTestCode);
     renderArmory();
@@ -3972,10 +3986,10 @@
           [point[0], point[1] * rotorCos - point[2] * rotorSin, point[1] * rotorSin + point[2] * rotorCos] : point)), uv: poly.uv,
           color: rankPaintSurface(itemId, poly.m, paint) || poly.m === "paint" || (poly.m === "mk18Orange" && paintSkin) ? (paint || paintColors[0].c) :
             poly.m === "keychain" ? rankEmblemColor(charm, state.rankDivision ?? 0) : finishMaterialColor(itemId, poly.m, appearance.finish ?? 0, Boolean(skin)),
-          shiny: rankFinishSurface(itemId, poly.m, appearance.finish) || rankPaintSurface(itemId, poly.m, paint),
-          glass: rankFinishSurface(itemId, poly.m, appearance.finish) && finishes[appearance.finish].glass,
+          shiny: rankFinishSurface(itemId, poly.m, appearance.finish, Boolean(skin)) || rankPaintSurface(itemId, poly.m, paint),
+          glass: rankFinishSurface(itemId, poly.m, appearance.finish, Boolean(skin)) && finishes[appearance.finish].glass,
           skin: (poly.m === "paint" || poly.m === "mk18Orange") && !rankPaintSurface(itemId, poly.m, paint) ? paintSkin :
-            (poly.m === "body" || poly.m === "mk18Body") && !rankFinishSurface(itemId, poly.m, appearance.finish) ? skin : undefined }));
+            weaponWrapSurface(itemId, poly.m) && !rankFinishSurface(itemId, poly.m, appearance.finish, Boolean(skin)) ? skin : undefined }));
       }
       function remoteEquippedItem(player) {
         const state = player.state;
@@ -4104,6 +4118,14 @@
           box(0, headY + .24, 0, .37, .16, .33, "#973e36");
         } else if (state.hat === "helmet") {
           box(0, headY + .24, 0, .39, .17, .35, "#606b55");
+        } else if (state.hat === "ballistic") {
+          const start = list.length;
+          box(0, headY + .12, 0, .42, .36, .34, "#6f7378");
+          box(0, headY + .31, -.015, .35, .08, .3, "#8a8f94");
+          box(0, headY + .12, .18, .44, .05, .035, "#4f5358");
+          box(-.205, headY + .08, 0, .035, .16, .28, "#596066");
+          box(.205, headY + .08, 0, .035, .16, .28, "#596066");
+          list.slice(start).forEach((quad) => { quad.shiny = true; });
         } else if (state.hat?.startsWith("rank-")) {
           const finish = finishes.find((entry) => entry.id === state.hat && entry.rankNeed !== undefined);
           if (finish) {
@@ -5375,7 +5397,7 @@
           const falloff = playerDistance <= effectiveRange ? 1 : Math.max(.35, 1 - (playerDistance - effectiveRange) / effectiveRange * .65);
           const fullHealthBonus = selectedOperatorId === "skanska" && ["hammer", "slug-v", "double-pump", "sledgehammer", "crowbar", "lunchbox"].includes(w.item.id) && playerTarget.health >= 100 ? 1.5 : 1;
           const damage = w.item.id === "f451" ? 7 : w.item.id === "longwatch" ? 75 : w.item.id === "magnum" ? 25 :
-            w.item.id === "slug-v" ? 90 : w.item.id === "cougar-blade" ? 40 :
+            w.item.id === "slug-v" ? 90 : w.item.id === "cougar-blade" ? 100 :
               w.item.id === "lunchbox" ? 49 : w.item.id === "pencil-2" ? 45 :
                 Math.min(w.item.id === "loudwatch" ? 12 : 55, w.item.weapon?.damage || w.stats.dmg * w.kind.mult * falloff * damageMul * fullHealthBonus);
           paintHit(w, o, dr, playerDistance, playerBox, playerTarget.id);
@@ -5440,14 +5462,12 @@
         }
         const fall = bt <= eff || w.kind.melee ? 1 : Math.max(.35, 1 - (bt - eff) / eff * .65);
         const fullHealthBonus = selectedOperatorId === "skanska" && ["hammer", "sledgehammer"].includes(w.item.id) && best.hp >= 100 ? 1.5 : 1;
-        const instantHeadshot = head && !w.kind.melee && w.item.id !== "slug-v" && w.item.id !== "loudwatch" &&
-          (curSlot === "primary" || w.item.id === "magnum");
-        const meleeHeadshot = head && w.item.weapon?.meleeHeadshot;
+        const shieldP45Sidearm = w.item.id === "p45" && curSlot === "gadget" && loadout.gadget === "shield";
+        const instantHeadshot = head && !shieldP45Sidearm;
         reportLoudwatchImpact(o.map((value, i) => value + dr[i] * bt));
-        const dmg = w.item.id === "f451" ? 7 : w.item.id === "longwatch" ? (head ? 100 : 75) :
+        const dmg = instantHeadshot ? best.hp : w.item.id === "f451" ? 7 : w.item.id === "longwatch" ? 75 :
           w.item.id === "slug-v" ? 90 : w.item.id === "loudwatch" ? 12 :
-            w.item.id === "cougar-blade" ? 40 : meleeHeadshot ? best.hp :
-              instantHeadshot ? best.hp : w.item.id === "magnum" ? 25 :
+            w.item.id === "cougar-blade" ? 100 : w.item.id === "magnum" ? 25 :
                 w.item.weapon?.damage || w.stats.dmg * w.kind.mult * fall * (head ? 2 : 1) * damageMul * fullHealthBonus;
         paintHit(w, o, dr, bt, bestBox, `dummy-${dummies.indexOf(best)}`);
         recordHit(w.item.id);
@@ -6343,10 +6363,10 @@
           .map((poly) => ({ pts: poly.v.map((point) => place(poly.rotor ?
             [point[0], point[1] * rotorCos - point[2] * rotorSin, point[1] * rotorSin + point[2] * rotorCos] : point)), color: colorOf(w, poly.m), uv: poly.uv,
             skin: (poly.m === "paint" || poly.m === "mk18Orange") && w.item.dmg && !(typeof rankPaintSurface === "function" && typeof paintColor === "function" && rankPaintSurface(w.item.id, poly.m, paintColor(w.item))) ? selectedPaintSkin() :
-              (poly.m === "body" || poly.m === "mk18Body") && !(typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish)) ? skinOf(w) : null,
-            shiny: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish) ||
+              (typeof weaponWrapSurface === "function" ? weaponWrapSurface(w.item.id, poly.m) : poly.m === "body" || poly.m === "mk18Body") && !(typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish, Boolean(skinOf(w)))) ? skinOf(w) : null,
+            shiny: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish, Boolean(skinOf(w))) ||
               typeof rankPaintSurface === "function" && typeof paintColor === "function" && rankPaintSurface(w.item.id, poly.m, paintColor(w.item)),
-            shieldGlass: w.item.id === "shield" && poly.m === "glass" || typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish) && finishes[w.cfg.finish].glass }));
+            shieldGlass: w.item.id === "shield" && poly.m === "glass" || typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish, Boolean(skinOf(w))) && finishes[w.cfg.finish].glass }));
         if (w.magPolys.length) {
           const removing = w.reloadEnd && reloadProgress <= .32;
           const inserting = w.reloadEnd && reloadProgress >= .48 && reloadProgress <= .78;
@@ -6361,10 +6381,10 @@
             };
             w.magPolys.forEach((poly) => list.push({ pts: poly.v.map(placeMagazine), color: colorOf(w, poly.m), uv: poly.uv,
               skin: (poly.m === "paint" || poly.m === "mk18Orange") && w.item.dmg && !(typeof rankPaintSurface === "function" && typeof paintColor === "function" && rankPaintSurface(w.item.id, poly.m, paintColor(w.item))) ? selectedPaintSkin() :
-                (poly.m === "body" || poly.m === "mk18Body") && !(typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish)) ? skinOf(w) : null,
-              shiny: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish) ||
+                (typeof weaponWrapSurface === "function" ? weaponWrapSurface(w.item.id, poly.m) : poly.m === "body" || poly.m === "mk18Body") && !(typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish, Boolean(skinOf(w)))) ? skinOf(w) : null,
+              shiny: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish, Boolean(skinOf(w))) ||
                 typeof rankPaintSurface === "function" && typeof paintColor === "function" && rankPaintSurface(w.item.id, poly.m, paintColor(w.item)),
-              shieldGlass: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish) && finishes[w.cfg.finish].glass }));
+              shieldGlass: typeof rankFinishSurface === "function" && rankFinishSurface(w.item.id, poly.m, w.cfg?.finish, Boolean(skinOf(w))) && finishes[w.cfg.finish].glass }));
           }
           if (w.reloadEnd) {
             const vertices = w.magPolys.flatMap((poly) => poly.v.map(place));
@@ -6979,7 +6999,8 @@
         const body = drone.active ? drone.returnTo : cam, bodyLean = drone.active ? body.lean : lean;
         return {
           x: body.x, y: body.y, z: body.z,
-          yaw: body.yaw, pitch: body.pitch, crouched: drone.active ? body.crouched : crouched, lean: bodyLean, hat: appearance.hat
+          yaw: body.yaw, pitch: body.pitch, crouched: drone.active ? body.crouched : crouched, lean: bodyLean,
+          hat: loadoutHasCougarBlade() ? "ballistic" : appearance.hat
         };
       }
       const teamTagEls = new Map();

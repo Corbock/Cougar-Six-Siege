@@ -15,7 +15,7 @@ function flameSimulation(targetOperator = "custom", targetDistance = 10) {
   let now = 1000;
   const attacker = { id: "attacker", matchId: "match", team: 1, health: 100, kills: 0, deaths: 0,
     operatorId: "pyromaniac", lastShotAt: 0, lastFlameShotAt: 0,
-    state: { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary" },
+    state: { x: 0, y: 1.3, z: 0, yaw: 0, pitch: 0, activeSlot: "primary" },
     customLoadout: { primary: "f451", secondary: "p45", gadget: "drone", equipment: "frag" } };
   const target = { id: "target", matchId: "match", team: 2, health: 100, operatorId: targetOperator,
     state: { x: 0, y: 1.8, z: targetDistance, yaw: 0, pitch: 0, crouched: false, lean: 0 } };
