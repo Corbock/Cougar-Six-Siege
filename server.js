@@ -62,7 +62,7 @@ const playerMaxHealth = (player) => Object.values(playerLoadout(player) || {}).i
 const paintColors = ["#f6df35", "#f04c9b", "#32a6ef", "#70df45", "#f78a30", "#a765e9", "#d6dad2"];
 const rankPaintColors = ["#c47c4c", "#c3d0d5", "#efc94e", "#83e3f2", "#35dc56"];
 const rankHats = ["rank-bronze", "rank-silver", "rank-gold", "rank-diamond", "rank-real"];
-const weaponSkins = new Set(["none", "night-digital", "tiger-stripe", "circuit", "ember"]);
+const weaponSkins = new Set(["none", "night-digital", "tiger-stripe", "circuit", "ember", "copperhead", "cold-front", "afterimage", "verdant-circuit", "night-watch"]);
 const weaponKeychains = new Set(["none", "cougar-tag", "lucky-star", "lucky-dice", "mini-drone", "rank-emblem"]);
 const rankRewardAllowed = (player, tier) => Boolean(player.rankId) && tier >= 0 && tier < 5 && (player.highestRankPoints || 0) >= tier * 300;
 const paintAllowed = (color, player) => paintColors.includes(color) || rankRewardAllowed(player, rankPaintColors.indexOf(color));
@@ -1579,7 +1579,7 @@ function handleMessage(player, raw) {
   }
   if (message.type === "state" && player.matchId) {
     const now = Date.now();
-    if (now - player.lastStateAt < 40 || player.health <= 0) return;
+    if (now - player.lastStateAt < 30 || player.health <= 0) return;
     const state = message.state || {};
     const number = (value, limit) => Number.isFinite(value) ? Math.max(-limit, Math.min(limit, value)) : 0;
     const match = matches.get(player.matchId);
@@ -1681,9 +1681,10 @@ const server = http.createServer((request, response) => {
   });
 });
 
-const webSockets = new WebSocketServer({ noServer: true, maxPayload: 2048 });
+const webSockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
 server.on("upgrade", (request, socket, head) => {
   if (request.url !== "/ws") { socket.destroy(); return; }
+  socket.setNoDelay(true);
   webSockets.handleUpgrade(request, socket, head, (client) => webSockets.emit("connection", client));
 });
 
@@ -1743,10 +1744,10 @@ setInterval(() => {
       phaseMs: Number.isFinite(match.phaseEnd) ? Math.max(0, match.phaseEnd - now) : 0, players: roster, tornadoes });
     for (const id of match.players) {
       const player = players.get(id);
-      if (player?.socket.readyState === WebSocket.OPEN) player.socket.send(snapshot);
+      if (player?.socket.readyState === WebSocket.OPEN && player.socket.bufferedAmount <= 64 * 1024) player.socket.send(snapshot);
     }
   }
-}, 50).unref();
+}, 1000 / 30).unref();
 
 server.listen(port, "0.0.0.0", () => console.log(`Cougar Six server listening on http://0.0.0.0:${port}`));
 setInterval(() => {

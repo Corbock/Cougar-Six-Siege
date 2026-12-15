@@ -947,7 +947,25 @@
       if (multiplayer.socket?.readyState === 1) multiplayer.socket.send(JSON.stringify({ type: "set_name", name }));
       showToast(`Name set to ${name}.`);
     });
-    const multiplayer = { round: null, vote: null, voteTicker: null, reconnectTimer: null, socket: null, connected: false, rankReady: false, playerId: null, party: null, queuedMode: null, match: null, safeGames: [], objectives: [], remotePlayers: new Map(), lastStateAt: 0, lastSnapshotAt: 0 };
+    const multiplayer = { round: null, vote: null, voteTicker: null, reconnectTimer: null, socket: null, connected: false, rankReady: false, playerId: null, party: null, queuedMode: null, match: null, safeGames: [], objectives: [], remotePlayers: new Map(), remoteStateSamples: new Map(), lastStateAt: 0, lastSnapshotAt: 0 };
+    function interpolateRemoteState(samples, at) {
+      if (!samples.length) return null;
+      const nextIndex = samples.findIndex((sample) => sample.at >= at);
+      if (nextIndex === 0) return samples[0].state;
+      if (nextIndex < 0) return samples[samples.length - 1].state;
+      const first = samples[nextIndex - 1], second = samples[nextIndex];
+      const amount = Math.max(0, Math.min(1, (at - first.at) / (second.at - first.at)));
+      const state = { ...second.state };
+      for (const key of ["x", "y", "z", "pitch", "lean"]) {
+        if (Number.isFinite(first.state[key]) && Number.isFinite(second.state[key]))
+          state[key] = first.state[key] + (second.state[key] - first.state[key]) * amount;
+      }
+      if (Number.isFinite(first.state.yaw) && Number.isFinite(second.state.yaw)) {
+        const difference = Math.atan2(Math.sin(second.state.yaw - first.state.yaw), Math.cos(second.state.yaw - first.state.yaw));
+        state.yaw = first.state.yaw + difference * amount;
+      }
+      return state;
+    }
     const rankTiers = [
       ["Bronze", "#b8733e"], ["Silver", "#aab8c3"], ["Gold", "#e2b63f"],
       ["Diamond", "#43c4dc"], ["Real", "#13c100"]
@@ -1229,6 +1247,7 @@
           renderSafeGames();
           multiplayer.queuedMode = null;
           multiplayer.remotePlayers.clear();
+          multiplayer.remoteStateSamples.clear();
           lobby.el.classList.remove("open");
           openField();
         }
@@ -1240,6 +1259,7 @@
           multiplayer.objectives = message.objectives || [];
           multiplayer.round = roundFrom(message);
           multiplayer.remotePlayers.clear();
+          multiplayer.remoteStateSamples.clear();
           fieldView.beginRound(message.spawn);
           fieldView.openOperatorMenu();
         }
@@ -1254,7 +1274,20 @@
           multiplayer.lastSnapshotAt = message.serverTime;
           multiplayer.match.players = message.players;
           multiplayer.objectives = message.objectives || [];
-          multiplayer.remotePlayers = new Map(message.players.filter((player) => player.id !== multiplayer.playerId).map((player) => [player.id, player]));
+          const receivedAt = performance.now();
+          const remotePlayers = new Map();
+          for (const player of message.players) {
+            if (player.id === multiplayer.playerId) continue;
+            const samples = multiplayer.remoteStateSamples.get(player.id) || [];
+            samples.push({ at: receivedAt, state: player.state });
+            if (samples.length > 8) samples.shift();
+            multiplayer.remoteStateSamples.set(player.id, samples);
+            remotePlayers.set(player.id, player);
+          }
+          for (const id of multiplayer.remoteStateSamples.keys()) {
+            if (!remotePlayers.has(id)) multiplayer.remoteStateSamples.delete(id);
+          }
+          multiplayer.remotePlayers = remotePlayers;
           if (Array.isArray(message.tornadoes)) fieldView.syncTornadoes(message.tornadoes);
         }
         if (message.type === "player_damaged" && multiplayer.match) {
@@ -1297,6 +1330,7 @@
           multiplayer.round = null;
           multiplayer.objectives = [];
           multiplayer.remotePlayers.clear();
+          multiplayer.remoteStateSamples.clear();
           fieldView.close();
           lobby.el.classList.add("open");
           lobbyStatus(message.reason || "Match ended.", !message.final);
@@ -3671,9 +3705,9 @@
         }
         return direction * safeDistance / .7;
       }
-      let running = false, last = 0, lastRender = 0, lastHudAt = 0, gl, prog, loc, groundBuf, solidBuf, groundN, solidN;
+      let running = false, last = 0, lastRender = 0, lastHudAt = 0, qualityCheckAt = 0, frameTimeAverage = 16.67, resolutionScale = 1, gl, prog, loc, groundBuf, solidBuf, groundN, solidN;
       const lowPowerDevice = (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
-      const frameInterval = 16.67;
+      const remoteInterpolationDelay = 67;
       const SKY = [.5, .87, 1];
       const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
       const LIGHT = [.35, .8, .5];
@@ -3853,7 +3887,7 @@
         gl.useProgram(prog);
       }
       function initGL() {
-        gl = canvas.getContext("webgl", { antialias: true });
+        gl = canvas.getContext("webgl", { antialias: false });
         const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
         prog = gl.createProgram();
         gl.attachShader(prog, mk(gl.VERTEX_SHADER, `attribute vec3 p; attribute vec3 c; uniform vec3 cam; uniform vec4 rot; uniform vec2 fs; varying vec3 vc; varying float vd; varying vec3 vw;
@@ -7321,9 +7355,14 @@
 
       function frame(now) {
         if (!running) return;
-        if (lastRender && now - lastRender < frameInterval) { requestAnimationFrame(frame); return; }
+        if (lastRender) frameTimeAverage += (now - lastRender - frameTimeAverage) * .1;
         const dt = Math.min(.05, (now - last) / 1000); last = now;
         lastRender = now;
+        if (now - qualityCheckAt >= 1000) {
+          if (frameTimeAverage > 18.5) resolutionScale = Math.max(.5, resolutionScale * .85);
+          else if (frameTimeAverage < 17.5) resolutionScale = Math.min(1, resolutionScale * 1.05);
+          qualityCheckAt = now;
+        }
         const k = (n) => keys.has(n);
         cam.yaw += (drone.deploying ? 0 : k("arrowright") - k("arrowleft")) * 1.8 * dt;
         const sprinting = !drone.active && !drone.deploying && !crouched && isSprinting();
@@ -7419,7 +7458,11 @@
         canvas.style.transform = drone.active || dead ? "none" : `rotate(${-lean * 12}deg) scale(${leanScale})`;
         fieldTags.style.transform = canvas.style.transform;
         if (selectedOperatorId === "mr-m") updateCompanionDrones();
-        if (multiplayer.match && multiplayer.connected && !dead && now - multiplayer.lastStateAt >= 50) {
+        multiplayer.remotePlayers.forEach((player) => {
+          const samples = multiplayer.remoteStateSamples.get(player.id);
+          if (samples?.length) player.state = interpolateRemoteState(samples, now - remoteInterpolationDelay);
+        });
+        if (multiplayer.match && multiplayer.connected && !dead && now - multiplayer.lastStateAt >= 1000 / 30) {
           const bodyState = operatorState();
           const companions = drone.companions.map((entry) => ({ slot: entry.slot, x: entry.x, y: entry.y, z: entry.z, yaw: entry.yaw, mode: entry.mode,
             targetId: entry.targetId?.startsWith("player-") ? entry.targetId.slice(7) : null }));
@@ -7434,8 +7477,8 @@
         }
         const cssWidth = canvas.clientWidth || window.innerWidth, cssHeight = canvas.clientHeight || window.innerHeight;
         const dpr = Math.min(window.devicePixelRatio || 1, lowPowerDevice ? 1 : 1.25);
-        const pixelBudget = lowPowerDevice ? 850000 : 1800000;
-        const pixelScale = Math.min(1, Math.sqrt(pixelBudget / (cssWidth * cssHeight)));
+        const pixelBudget = (lowPowerDevice ? 850000 : 1800000) * resolutionScale * resolutionScale;
+        const pixelScale = Math.min(1, Math.sqrt(pixelBudget / (cssWidth * cssHeight * dpr * dpr)));
         const w = Math.max(1, Math.round(cssWidth * dpr * pixelScale)), h = Math.max(1, Math.round(cssHeight * dpr * pixelScale));
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
         gl.viewport(0, 0, w, h);
@@ -7713,7 +7756,7 @@
         if (drone.active) recallDrone();
         drone.companions = [];
         if (multiplayer.match && multiplayer.connected) multiplayer.socket.send(JSON.stringify({ type: "leave_match" }));
-        multiplayer.match = null; multiplayer.round = null; multiplayer.objectives = []; multiplayer.remotePlayers.clear();
+        multiplayer.match = null; multiplayer.round = null; multiplayer.objectives = []; multiplayer.remotePlayers.clear(); multiplayer.remoteStateSamples.clear();
         freeplayMode = false; trainingDefuseMode = false; zombieMode = false; zombieRound = null; dummies = []; interactState.id = null; objectiveView.clear();
         safeRespawnAt = 0; safeImmuneUntil = 0;
         if (locked()) document.exitPointerLock();
@@ -7744,7 +7787,7 @@
         crouched = false; eyeHeight = EYE; lean = 0;
         el.classList.add("open"); if (!gl) initGL();
         if (practice) {
-          multiplayer.match = null; multiplayer.round = null; multiplayer.remotePlayers.clear();
+          multiplayer.match = null; multiplayer.round = null; multiplayer.remotePlayers.clear(); multiplayer.remoteStateSamples.clear();
           if (isCanyon()) Object.assign(cam, GrandCanyon.spawns[1][0], { pitch: 0, vy: 0 });
           else { cam.x = -30; cam.y = EYE; cam.z = HW + 4; cam.yaw = Math.atan2(30, -(HW + 4)); cam.pitch = -.05; cam.vy = 0; }
           practiceSpawn = { x: cam.x, z: cam.z };

@@ -45,6 +45,7 @@ test("paint colors and impacts synchronize, and invalid paint is rejected", asyn
   assert.deepEqual(["equippedSkin", "equippedKeychain", "sidearmSkin", "sidearmKeychain", "dronePaint", "paintSkin", "hat",
     "equippedFinish", "sidearmFinish", "droneFinish", "cameraDroneFinish"].map((key) =>
     snapshot.players.find((p) => p.id === shooter).state[key]), ["night-watch", "cougar-tag", "cold-front", "lucky-dice", "#f04c9b", "cold-front", "cap", 1, 2, 3, 4]);
+  await sleep(35);
   send(0, { type: "state", state: { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary",
     equippedPaint: "#70df45", equippedFinish: -1, sidearmFinish: 6, droneFinish: "2", cameraDroneFinish: 1.5 } });
   const invalidFinishes = await waitFor(() => messages[1].find((m) => m.type === "snapshot" &&

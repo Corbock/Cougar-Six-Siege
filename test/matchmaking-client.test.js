@@ -11,7 +11,7 @@ const connect = html.slice(start, end) + "      return serverUrl;\n    }";
 
 function serverFor(search, location = {}) {
   const statuses = [];
-  const context = { URL, URLSearchParams, location: { search, ...location }, multiplayer: {},
+  const context = { URL, URLSearchParams, location: { search, protocol: "https:", host: "game.example", ...location }, multiplayer: {},
     WebSocket: { OPEN: 1, CONNECTING: 0 }, lobbyStatus: (...args) => statuses.push(args) };
   vm.runInNewContext(connect, context);
   return { url: context.connectMultiplayer(), statuses };
