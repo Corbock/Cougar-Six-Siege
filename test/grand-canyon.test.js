@@ -477,6 +477,30 @@ test("each marked Grand Canyon site can be selected and has a distinct HUD label
   assert.equal(new Set(sites.map((site) => siteLabels[site])).size, sites.length);
 });
 
+test("static box faces have consistent winding for back-face culling", () => {
+  const html = fs.readFileSync("index.html", "utf8");
+  const start = html.indexOf("      const box = (x0, x1, y0, y1, z0, z1, color, side, noCollide) => {");
+  const end = html.indexOf("\n      };", start);
+  assert.ok(start >= 0 && end > start);
+  const context = {
+    solid: [], colliders: [],
+    quad: (list, pts, color, boxFace = false) => list.push({ pts, color, boxFace })
+  };
+  vm.runInNewContext(`${html.slice(start, end + 9)}\nthis.box = box;`, context);
+  context.box(0, 1, 0, 1, 0, 1, "#ffffff");
+  assert.equal(context.solid.length, 6);
+  context.solid.forEach(({ pts, boxFace }) => {
+    assert.equal(boxFace, true);
+    const [a, b, c] = pts, u = b.map((value, i) => value - a[i]), v = c.map((value, i) => value - a[i]);
+    const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const center = pts.reduce((sum, point) => sum.map((value, i) => value + point[i] / 4), [0, 0, 0]);
+    assert.ok(normal.reduce((sum, value, i) => sum + value * (center[i] - .5), 0) > 0,
+      "each box face must wind outward");
+  });
+  assert.match(html, /gl\.enable\(gl\.CULL_FACE\);\s*drawBuf\(boxBuf, boxN\)/);
+  assert.match(html, /gl\.enable\(gl\.CULL_FACE\);\s*drawTex\(texBox\)/);
+});
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(predicate, message, timeout = 6000) {
   const end = Date.now() + timeout;

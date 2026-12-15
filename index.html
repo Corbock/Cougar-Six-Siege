@@ -3337,18 +3337,18 @@
       const el = document.querySelector("#field"), canvas = document.querySelector("#field-canvas");
       const L = 100, EZ = 10, W = 53.3, HL = L / 2 + EZ, HW = W / 2;
       let flat = [], solid = [];
-      const quad = (list, pts, color) => list.push({ pts, color });
+      const quad = (list, pts, color, boxFace = false) => list.push({ pts, color, boxFace });
       let colliders = [];
       const box = (x0, x1, y0, y1, z0, z1, color, side, noCollide) => {
         if (x0 > x1) [x0, x1] = [x1, x0];
         if (z0 > z1) [z0, z1] = [z1, z0];
         const v = (x, y, z) => [x, y, z], sc = side || color;
-        quad(solid, [v(x0, y0, z1), v(x1, y0, z1), v(x1, y1, z1), v(x0, y1, z1)], sc);
-        quad(solid, [v(x0, y0, z0), v(x1, y0, z0), v(x1, y1, z0), v(x0, y1, z0)], sc);
-        quad(solid, [v(x0, y0, z0), v(x0, y0, z1), v(x0, y1, z1), v(x0, y1, z0)], sc);
-        quad(solid, [v(x1, y0, z0), v(x1, y0, z1), v(x1, y1, z1), v(x1, y1, z0)], sc);
-        quad(solid, [v(x0, y1, z0), v(x1, y1, z0), v(x1, y1, z1), v(x0, y1, z1)], color);
-        quad(solid, [v(x0, y0, z0), v(x1, y0, z0), v(x1, y0, z1), v(x0, y0, z1)], sc);
+        quad(solid, [v(x0, y0, z1), v(x1, y0, z1), v(x1, y1, z1), v(x0, y1, z1)], sc, true);
+        quad(solid, [v(x0, y0, z0), v(x0, y1, z0), v(x1, y1, z0), v(x1, y0, z0)], sc, true);
+        quad(solid, [v(x0, y0, z0), v(x0, y0, z1), v(x0, y1, z1), v(x0, y1, z0)], sc, true);
+        quad(solid, [v(x1, y0, z0), v(x1, y1, z0), v(x1, y1, z1), v(x1, y0, z1)], sc, true);
+        quad(solid, [v(x0, y1, z0), v(x0, y1, z1), v(x1, y1, z1), v(x1, y1, z0)], color, true);
+        quad(solid, [v(x0, y0, z0), v(x1, y0, z0), v(x1, y0, z1), v(x0, y0, z1)], sc, true);
         if (!noCollide) colliders.push({ x0, x1, y0, y1, z0, z1 });
       };
       const holeBox = (x0, x1, y0, y1, z0, z1, hx0, hx1, hz0, hz1, color, side, noCollide) => {
@@ -3705,7 +3705,7 @@
         }
         return direction * safeDistance / .7;
       }
-      let running = false, last = 0, lastRender = 0, lastHudAt = 0, qualityCheckAt = 0, frameTimeAverage = 16.67, resolutionScale = 1, gl, prog, loc, groundBuf, solidBuf, groundN, solidN;
+      let running = false, last = 0, lastRender = 0, lastHudAt = 0, qualityCheckAt = 0, frameTimeAverage = 16.67, resolutionScale = 1, gl, prog, loc, groundBuf, solidBuf, boxBuf, groundN, solidN, boxN;
       const lowPowerDevice = (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
       const remoteInterpolationDelay = 67;
       const SKY = [.5, .87, 1];
@@ -3770,16 +3770,18 @@
         });
         return Object.entries(out).map(([name, arr]) => ({ name, data: new Float32Array(arr) }));
       };
-      let texProg, texGround = [], texSolid = [];
+      let texProg, texGround = [], texSolid = [], texBox = [];
       const texOf = {};
       function uploadScene() {
         if (groundBuf) gl.deleteBuffer(groundBuf);
         if (solidBuf) gl.deleteBuffer(solidBuf);
-        [...texGround, ...texSolid].forEach((group) => gl.deleteBuffer(group.buf));
+        if (boxBuf) gl.deleteBuffer(boxBuf);
+        [...texGround, ...texSolid, ...texBox].forEach((group) => gl.deleteBuffer(group.buf));
         const buf = (list, shade) => { const b = gl.createBuffer(), d = pack(list, shade); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return [b, d.length / 6]; };
         const texBufs = (list, shade) => packTex(list, shade).map(({ name, data }) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return { name, buf: b, n: data.length / 8 }; });
-        [groundBuf, groundN] = buf(flat, false); [solidBuf, solidN] = buf(solid, true);
-        texGround = texBufs(flat, false); texSolid = texBufs(solid, true);
+        const boxFaces = solid.filter((q) => q.boxFace), otherSolids = solid.filter((q) => !q.boxFace);
+        [groundBuf, groundN] = buf(flat, false); [solidBuf, solidN] = buf(otherSolids, true); [boxBuf, boxN] = buf(boxFaces, true);
+        texGround = texBufs(flat, false); texSolid = texBufs(otherSolids, true); texBox = texBufs(boxFaces, true);
       }
       function initTextures() {
         const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
@@ -3789,7 +3791,7 @@
           float n=.1, f=1000.; gl_Position=vec4(x1*fs.x, y2*fs.y, (z2*(f+n)-2.*f*n)/(f-n), z2); vt=t; vs=s; vd=z2; }`));
         gl.attachShader(texProg, mk(gl.FRAGMENT_SHADER, `precision mediump float; varying vec2 vt; varying vec3 vs; varying float vd; varying vec3 vw; uniform sampler2D tex; uniform vec3 sky;
           uniform vec4 smc[3]; uniform vec3 smf; uniform vec3 smcol[3];
-          vec3 fogIt(vec3 col, vec3 dd){ float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
+          vec3 fogIt(vec3 col, vec3 dd){ if(smf.x<=0.&&smf.y<=0.&&smf.z<=0.) return col; float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
             for(int i=0;i<3;i++){ vec3 oc=-smc[i].xyz; float b=dot(oc,dir); float h=b*b-dot(oc,oc)+smc[i].w*smc[i].w;
               if(h>0.){ h=sqrt(h); float density=max(min(-b+h,L)-max(-b-h,0.),0.)*smf[i]; acc+=density; fogColor+=smcol[i]*density; } }
             return mix(col, acc>0. ? fogColor/acc : col, 1.-exp(-acc*.75)); }
@@ -3822,6 +3824,16 @@
           img.src = "assets/tex/" + def.file;
         });
       }
+      function drawTexGroups(drawList) {
+        for (const g of drawList) {
+          gl.bindTexture(gl.TEXTURE_2D, texOf[g.name]);
+          gl.bindBuffer(gl.ARRAY_BUFFER, g.buf);
+          gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+          gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 12);
+          gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 32, 20);
+          gl.drawArrays(gl.TRIANGLES, 0, g.n);
+        }
+      }
       function drawTex(groups) {
         if (!groups.length) return;
         gl.useProgram(texProg);
@@ -3833,14 +3845,7 @@
         setSmoke(texProg, true);
         gl.uniform1i(u("tex"), 0);
         gl.activeTexture(gl.TEXTURE0);
-        for (const g of groups) {
-          gl.bindTexture(gl.TEXTURE_2D, texOf[g.name]);
-          gl.bindBuffer(gl.ARRAY_BUFFER, g.buf);
-          gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
-          gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 12);
-          gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 32, 20);
-          gl.drawArrays(gl.TRIANGLES, 0, g.n);
-        }
+        drawTexGroups(groups);
         gl.disableVertexAttribArray(0); gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2);
         gl.useProgram(prog);
       }
@@ -3887,7 +3892,7 @@
         gl.useProgram(prog);
       }
       function initGL() {
-        gl = canvas.getContext("webgl", { antialias: false });
+        gl = canvas.getContext("webgl", { antialias: !lowPowerDevice });
         const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
         prog = gl.createProgram();
         gl.attachShader(prog, mk(gl.VERTEX_SHADER, `attribute vec3 p; attribute vec3 c; uniform vec3 cam; uniform vec4 rot; uniform vec2 fs; varying vec3 vc; varying float vd; varying vec3 vw;
@@ -3895,7 +3900,7 @@
           float n=.1, f=1000.; gl_Position=vec4(x1*fs.x, y2*fs.y, (z2*(f+n)-2.*f*n)/(f-n), z2); vc=c; vd=z2; }`));
         gl.attachShader(prog, mk(gl.FRAGMENT_SHADER, `precision mediump float; varying vec3 vc; varying float vd; varying vec3 vw; uniform vec3 sky;
           uniform vec4 smc[3]; uniform vec3 smf; uniform vec3 smcol[3]; uniform float al;
-          vec3 fogIt(vec3 col, vec3 dd){ float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
+          vec3 fogIt(vec3 col, vec3 dd){ if(smf.x<=0.&&smf.y<=0.&&smf.z<=0.) return col; float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
             for(int i=0;i<3;i++){ vec3 oc=-smc[i].xyz; float b=dot(oc,dir); float h=b*b-dot(oc,oc)+smc[i].w*smc[i].w;
               if(h>0.){ h=sqrt(h); float density=max(min(-b+h,L)-max(-b-h,0.),0.)*smf[i]; acc+=density; fogColor+=smcol[i]*density; } }
             return mix(col, acc>0. ? fogColor/acc : col, 1.-exp(-acc*.75)); }
@@ -6162,19 +6167,22 @@
         if (current < weapons[id].kind.uses) { charges[id] = current + 1; say(id === "frag" ? "FRAG RECHARGED" : id === "molotov" ? "MOLOTOV RECHARGED" : "TORNADO RECHARGED"); }
         nextGrenadeRecharge = tNow + 15;
       }
+      const smokeCenters = new Float32Array(12), smokeFactors = new Float32Array(3), smokeColors = new Float32Array(9);
       function setSmoke(program, on) {
-        smokes = smokes.filter((sm) => tNow - sm.t0 < SMOKE_LIFE);
-        const c = new Float32Array(12), f = new Float32Array(3), colors = new Float32Array(9);
+        for (let i = smokes.length - 1; i >= 0; i--) {
+          if (tNow - smokes[i].t0 >= SMOKE_LIFE) smokes.splice(i, 1);
+        }
+        smokeCenters.fill(0); smokeFactors.fill(0); smokeColors.fill(0);
         for (let i = 0; i < 3; i++) {
           const sm = smokes[smokes.length - 1 - i];
           if (!sm || !on) continue;
           const age = tNow - sm.t0, g = smokeFade(sm);
-          c.set([sm.x - renderCam.x, sm.y - renderCam.y, sm.z - renderCam.z,
-            SMOKE_R * (.4 + .6 * Math.min(1, age / 1.5)) * (sm.tornado ? .8 : 1)], i * 4); f[i] = g * (sm.tornado ? .35 : 1);
-          colors.set(sm.toxic ? [.7, .8, .2] : [.72, .74, .76], i * 3);
+          smokeCenters.set([sm.x - renderCam.x, sm.y - renderCam.y, sm.z - renderCam.z,
+            SMOKE_R * (.4 + .6 * Math.min(1, age / 1.5)) * (sm.tornado ? .8 : 1)], i * 4); smokeFactors[i] = g * (sm.tornado ? .35 : 1);
+          smokeColors.set(sm.toxic ? [.7, .8, .2] : [.72, .74, .76], i * 3);
         }
-        gl.uniform4fv(gl.getUniformLocation(program, "smc"), c); gl.uniform3fv(gl.getUniformLocation(program, "smf"), f);
-        gl.uniform3fv(gl.getUniformLocation(program, "smcol[0]"), colors);
+        gl.uniform4fv(gl.getUniformLocation(program, "smc"), smokeCenters); gl.uniform3fv(gl.getUniformLocation(program, "smf"), smokeFactors);
+        gl.uniform3fv(gl.getUniformLocation(program, "smcol[0]"), smokeColors);
       }
       function tornadoQuads(sm) {
         const list = [], age = tNow - sm.t0, growth = Math.min(1, Math.max(0, age / 1.5));
@@ -7359,8 +7367,8 @@
         const dt = Math.min(.05, (now - last) / 1000); last = now;
         lastRender = now;
         if (now - qualityCheckAt >= 1000) {
-          if (frameTimeAverage > 18.5) resolutionScale = Math.max(.5, resolutionScale * .85);
-          else if (frameTimeAverage < 17.5) resolutionScale = Math.min(1, resolutionScale * 1.05);
+          if (frameTimeAverage > 17.5) resolutionScale = Math.max(.5, resolutionScale * .9);
+          else if (frameTimeAverage < 16.8) resolutionScale = Math.min(1, resolutionScale * 1.05);
           qualityCheckAt = now;
         }
         const k = (n) => keys.has(n);
@@ -7476,8 +7484,8 @@
           multiplayer.lastStateAt = now;
         }
         const cssWidth = canvas.clientWidth || window.innerWidth, cssHeight = canvas.clientHeight || window.innerHeight;
-        const dpr = Math.min(window.devicePixelRatio || 1, lowPowerDevice ? 1 : 1.25);
-        const pixelBudget = (lowPowerDevice ? 850000 : 1800000) * resolutionScale * resolutionScale;
+        const dpr = Math.min(window.devicePixelRatio || 1, lowPowerDevice ? 1.15 : 1.5);
+        const pixelBudget = (lowPowerDevice ? 1100000 : 2500000) * resolutionScale * resolutionScale;
         const pixelScale = Math.min(1, Math.sqrt(pixelBudget / (cssWidth * cssHeight * dpr * dpr)));
         const w = Math.max(1, Math.round(cssWidth * dpr * pixelScale)), h = Math.max(1, Math.round(cssHeight * dpr * pixelScale));
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -7498,7 +7506,13 @@
         if (!isCanyon()) drawLogo();
         gl.enable(gl.DEPTH_TEST);
         drawBuf(solidBuf, solidN);
+        gl.enable(gl.CULL_FACE);
+        drawBuf(boxBuf, boxN);
+        gl.disable(gl.CULL_FACE);
         drawTex(texSolid);
+        gl.enable(gl.CULL_FACE);
+        drawTex(texBox);
+        gl.disable(gl.CULL_FACE);
         const dq = [];
         dummies.forEach((d) => {
           if (!d.zombie) return dummyQuads(dq, d);
