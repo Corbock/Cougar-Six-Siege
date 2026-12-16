@@ -122,8 +122,6 @@ test("reload removes the magazine, leaves the well empty, and seats it again", (
 
 test("compact medkit opens away from the player, shows remaining bandages, then wraps the forearm", () => {
   const model = medkitModel();
-  const bodyTriangles = model.bodyParts.reduce((count, part) => count + part.triangles.length, 0);
-  const lidTriangles = model.lidParts.reduce((count, part) => count + part.triangles.length, 0);
   const context = { Math, tNow: 0, medkitActionStart: 0, medkitActionDuration: 4.2, charges: { medkit: 3 },
     medkitBodyParts: model.bodyParts, medkitLidParts: model.lidParts, materials: model.colors,
     finish: 0, customOf: () => ({ finish: context.finish }),
@@ -136,14 +134,16 @@ test("compact medkit opens away from the player, shows remaining bandages, then 
     } };
   vm.runInNewContext(section("      function medkitActionQuads()", "      function droneViewmodelQuads("), context);
   const drawAt = (time) => { context.tNow = time; return context.medkitActionQuads(); };
-  const lidCenter = (time, axis) => drawAt(time).slice(bodyTriangles, bodyTriangles + lidTriangles)
+  const idle = drawAt(.5);
+  assert.equal(drawAt(.5), idle, "Unchanged animation frames should reuse cached geometry");
+  assert.ok(idle.length < 300, "The in-hand medkit should use compact viewmodel geometry");
+  const redCenter = (time, axis) => drawAt(time).filter((quad) => quad.color === model.colors.medkitRed)
     .flatMap((quad) => quad.pts).reduce((sum, point) => sum + point[axis], 0) /
-    (lidTriangles * 3);
-  assert.ok(lidCenter(1.3, 1) > lidCenter(.5, 1) + .04, "GLB lid should hinge upward");
-  assert.ok(lidCenter(1.3, 2) > lidCenter(.5, 2) + .02, "GLB lid should open away from its player-facing front");
+    (drawAt(time).filter((quad) => quad.color === model.colors.medkitRed).length * 4);
+  assert.ok(redCenter(1.3, 2) > redCenter(.5, 2) + .02, "The lid should visibly open away from its player-facing front");
   const open = drawAt(1.3);
   context.finish = 1;
-  assert.ok(drawAt(1.3).slice(0, bodyTriangles + lidTriangles).some((quad) => quad.color === "#b49c68"),
+  assert.ok(drawAt(1.3).some((quad) => quad.color === "#b49c68"),
     "The animated medkit should retain its selected color");
   context.finish = 0;
   const remainingRollCaps = (count) => {

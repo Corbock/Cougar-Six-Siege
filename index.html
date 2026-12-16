@@ -2540,7 +2540,6 @@
       });
     medkitModelReady.catch((error) => console.error("Failed to load Medkit GLB:", error));
     const weaponModelsReady = Promise.all([mk18ModelReady, karambitModelReady, droneModelReady, bombDefuserModelReady, medkitModelReady]);
-
     function affineFromUv(uv, pts) {
       const [[u0, v0], [u1, v1], [u2, v2]] = uv, det = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
       if (Math.abs(det) < 1e-6) return null;
@@ -6693,6 +6692,9 @@
       function medkitActionQuads() {
         const elapsed = tNow - medkitActionStart;
         if (elapsed >= medkitActionDuration) { medkitActionStart = -1; return []; }
+        const medkitFinish = customOf({ id: "medkit" }).finish;
+        const cacheKey = `${medkitActionStart}|${Math.floor(elapsed * 30)}|${charges.medkit ?? 3}|${medkitFinish}`;
+        if (cacheKey === medkitActionQuads.cacheKey) return medkitActionQuads.cache;
         const list = [], clamp = (value) => Math.max(0, Math.min(1, value));
         const smooth = (value) => { const t = clamp(value); return t * t * (3 - 2 * t); };
         const mix = (from, to, amount) => from + (to - from) * amount;
@@ -6723,19 +6725,9 @@
         const caseZ = .76;
         const lidOpen = smooth((elapsed - .62) / .48);
         const lidAngle = 1.8 * lidOpen;
-        const modelScale = [.09, .09, .1], hingeY = .65 * modelScale[1], hingeZ = .76 * modelScale[2];
-        const medkitPoint = (point, lid = false) => {
-          const local = [point[0] * modelScale[0], point[1] * modelScale[1], point[2] * modelScale[2]];
-          if (!lid) return [caseX + local[0], caseY + local[1], caseZ + local[2]];
-          const y = local[1] - hingeY, z = local[2] - hingeZ;
-          return [caseX + local[0], caseY + hingeY + y * Math.cos(lidAngle) - z * Math.sin(lidAngle),
-            caseZ + hingeZ + y * Math.sin(lidAngle) + z * Math.cos(lidAngle)];
-        };
-        const medkitFinish = customOf({ id: "medkit" }).finish;
-        const drawModelParts = (parts, lid = false) => parts.forEach((part) => part.triangles.forEach((triangle) => {
-          list.push({ pts: triangle.map((point) => medkitPoint(point, lid)),
-            color: finishMaterialColor("medkit", part.m, medkitFinish) });
-        }));
+        const hingeY = .06, hingeZ = .065, lidPivot = [caseX, caseY + hingeY, caseZ + hingeZ];
+        const caseColor = finishMaterialColor("medkit", "medkitWhite", medkitFinish);
+        const lidBox = (center, size, color) => box(center, size, color, lidAngle, lidPivot, "x");
         const addBandageRoll = (center, radius = .022, halfLength = .048) => {
           const sides = 8;
           const ring = (angle, z) => [center[0] + Math.cos(angle) * radius,
@@ -6758,8 +6750,10 @@
         };
 
         if (elapsed < 2.32) {
-          drawModelParts(medkitBodyParts);
-          drawModelParts(medkitLidParts, true);
+          box([caseX, caseY, caseZ], [.23, .12, .17], caseColor);
+          lidBox([caseX, caseY + .075, caseZ], [.23, .025, .17], caseColor);
+          lidBox([caseX, caseY + .09, caseZ], [.075, .008, .02], materials.medkitRed);
+          lidBox([caseX, caseY + .09, caseZ], [.02, .008, .075], materials.medkitRed);
           box([caseX, caseY - .05, caseZ], [.21, .006, .105], "#303a34");
           box([caseX, caseY - .045, caseZ], [.19, .004, .085], "#515b50");
           [-.095, .095].forEach((x) => box([caseX + x, caseY - .005, caseZ], [.008, .006, .095], "#d5d9d0"));
@@ -6838,6 +6832,9 @@
           }
 
         }
+        medkitActionQuads.cacheKey = cacheKey;
+        medkitActionQuads.cache = list;
+        list.medkitCacheKey = cacheKey;
         return list;
       }
       function barricadeActionQuads() {
@@ -7111,7 +7108,7 @@
         gl.uniform1f(al, .4); drawBuf(barrierBuf, barrierN);
         gl.uniform1f(al, 1); gl.depthMask(true); gl.disable(gl.BLEND);
       }
-      let dynBuf;
+      let dynBuf, medkitDynBuf, medkitDynVertexCount = 0, medkitDynCacheKey = "";
       const dynTexBuffers = {};
       function drawDynamicTextures(list) {
         const groups = packTex(list, true);
@@ -7125,6 +7122,21 @@
       }
       function drawDynamic(list, shade) {
         if (!list.length) return;
+        if (list.medkitCacheKey) {
+          if (list.medkitCacheKey === medkitDynCacheKey) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, medkitDynBuf);
+            drawBuf(medkitDynBuf, medkitDynVertexCount);
+            return;
+          }
+          const d = pack(list, shade);
+          if (!medkitDynBuf) medkitDynBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, medkitDynBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW);
+          medkitDynVertexCount = d.length / 6;
+          medkitDynCacheKey = list.medkitCacheKey;
+          drawBuf(medkitDynBuf, medkitDynVertexCount);
+          return;
+        }
         const d = pack(list, shade);
         if (!dynBuf) dynBuf = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, dynBuf); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW);
@@ -7361,13 +7373,23 @@
           : `${watching ? `SPECTATING ${watching.name}` : "NO TEAMMATES ALIVE"}<small style="display:block;font-size:13px;opacity:.8;letter-spacing:1.2px">CLICK next teammate · RIGHT CLICK previous</small>` : "";
       }
 
+      function remoteModelVisible(position) {
+        const dx = position.x - renderCam.x, dy = position.y - renderCam.y, dz = position.z - renderCam.z;
+        if (dx * dx + dy * dy + dz * dz > 240 * 240) return false;
+        const x = dx * Math.cos(cam.yaw) - dz * Math.sin(cam.yaw);
+        const z = dx * Math.sin(cam.yaw) + dz * Math.cos(cam.yaw);
+        const depth = z * Math.cos(cam.pitch) + dy * Math.sin(cam.pitch);
+        const halfWidth = depth * (canvas.clientWidth || 1) / Math.max(1, (canvas.clientHeight || 1) * viewScale);
+        return depth > -.5 && Math.abs(x) < Math.max(1.5, halfWidth + 1.5);
+      }
+
       function frame(now) {
         if (!running) return;
         if (lastRender) frameTimeAverage += (now - lastRender - frameTimeAverage) * .1;
         const dt = Math.min(.05, (now - last) / 1000); last = now;
         lastRender = now;
         if (now - qualityCheckAt >= 1000) {
-          if (frameTimeAverage > 17.5) resolutionScale = Math.max(.5, resolutionScale * .9);
+          if (frameTimeAverage > 17.5) resolutionScale = Math.max(.75, resolutionScale * .9);
           else if (frameTimeAverage < 16.8) resolutionScale = Math.min(1, resolutionScale * 1.05);
           qualityCheckAt = now;
         }
@@ -7485,11 +7507,12 @@
         }
         const cssWidth = canvas.clientWidth || window.innerWidth, cssHeight = canvas.clientHeight || window.innerHeight;
         const dpr = Math.min(window.devicePixelRatio || 1, lowPowerDevice ? 1.15 : 1.5);
-        const pixelBudget = (lowPowerDevice ? 1100000 : 2500000) * resolutionScale * resolutionScale;
+        const pixelBudget = (lowPowerDevice ? 2000000 : 3500000) * resolutionScale * resolutionScale;
         const pixelScale = Math.min(1, Math.sqrt(pixelBudget / (cssWidth * cssHeight * dpr * dpr)));
         const w = Math.max(1, Math.round(cssWidth * dpr * pixelScale)), h = Math.max(1, Math.round(cssHeight * dpr * pixelScale));
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
         gl.viewport(0, 0, w, h);
+        gl.depthMask(true);
         gl.clearColor(...SKY, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.useProgram(prog);
         const u = (n) => gl.getUniformLocation(prog, n);
@@ -7506,13 +7529,10 @@
         if (!isCanyon()) drawLogo();
         gl.enable(gl.DEPTH_TEST);
         drawBuf(solidBuf, solidN);
-        gl.enable(gl.CULL_FACE);
+        gl.disable(gl.CULL_FACE);
         drawBuf(boxBuf, boxN);
-        gl.disable(gl.CULL_FACE);
         drawTex(texSolid);
-        gl.enable(gl.CULL_FACE);
         drawTex(texBox);
-        gl.disable(gl.CULL_FACE);
         const dq = [];
         dummies.forEach((d) => {
           if (!d.zombie) return dummyQuads(dq, d);
@@ -7523,12 +7543,15 @@
         });
         multiplayer.remotePlayers.forEach((player) => {
           const state = player.state;
-          if (!state || player.health <= 0) return;
-          const uniform = player.team === multiplayer.match?.team;
-          if (!(dead && player.id === spectate.id)) operatorMeshQuads(dq, player, uniform ? "#667653" : "#8e4a3e");
-          if (state.droneState) droneWorldQuads(dq, state.droneState,
+          if (!state) return;
+          if (player.health > 0 && remoteModelVisible(state)) {
+            const uniform = player.team === multiplayer.match?.team;
+            if (!(dead && player.id === spectate.id)) operatorMeshQuads(dq, player, uniform ? "#667653" : "#8e4a3e");
+          }
+          if (state.droneState && remoteModelVisible(state.droneState)) droneWorldQuads(dq, state.droneState,
             state.droneState.mode === "camera" ? state.cameraDroneFinish : state.droneFinish);
           (state.companions || []).forEach((companion) => {
+            if (!remoteModelVisible(companion)) return;
             droneWorldQuads(dq, companion, state.droneFinish);
             if (companion.mode === "attacker" && companion.targetId) droneLaserQuads(dq, companion, remoteDroneTarget(companion.targetId));
           });
@@ -7829,8 +7852,8 @@
     async function openField(options) {
       try { await weaponModelsReady; }
       catch (error) {
-        console.error("Could not start without the item models:", error);
-        showToast("An item model could not be loaded. Check the ItemModels folder.");
+        console.error("Could not load the first-person weapon models:", error);
+        showToast("A first-person model could not be loaded. Check the item models.");
         return;
       }
       fieldView.open(options);

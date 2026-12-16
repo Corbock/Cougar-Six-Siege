@@ -477,7 +477,7 @@ test("each marked Grand Canyon site can be selected and has a distinct HUD label
   assert.equal(new Set(sites.map((site) => siteLabels[site])).size, sites.length);
 });
 
-test("static box faces have consistent winding for back-face culling", () => {
+test("static box faces retain outward winding and render without back-face culling", () => {
   const html = fs.readFileSync("index.html", "utf8");
   const start = html.indexOf("      const box = (x0, x1, y0, y1, z0, z1, color, side, noCollide) => {");
   const end = html.indexOf("\n      };", start);
@@ -497,8 +497,7 @@ test("static box faces have consistent winding for back-face culling", () => {
     assert.ok(normal.reduce((sum, value, i) => sum + value * (center[i] - .5), 0) > 0,
       "each box face must wind outward");
   });
-  assert.match(html, /gl\.enable\(gl\.CULL_FACE\);\s*drawBuf\(boxBuf, boxN\)/);
-  assert.match(html, /gl\.enable\(gl\.CULL_FACE\);\s*drawTex\(texBox\)/);
+  assert.match(html, /gl\.disable\(gl\.CULL_FACE\);\s*drawBuf\(boxBuf, boxN\);\s*drawTex\(texSolid\);\s*drawTex\(texBox\)/);
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
