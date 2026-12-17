@@ -147,6 +147,55 @@ test("Mr L and Ms C recharge one grenade every 15 seconds up to capacity", () =>
   }
 });
 
+test("only Skanska recharges steel bars every 15 seconds up to capacity", () => {
+  const messages = [];
+  const context = { selectedOperatorId: "skanska", loadout: { equipment: "claymore" },
+    charges: { "steel-bars": 0 }, weapons: { "steel-bars": { kind: { uses: 8 } } },
+    tNow: 14.99, nextGrenadeRecharge: 15, say: (message) => messages.push(message) };
+  vm.runInNewContext(section(html, "      function rechargeGrenades()", "      function setSmoke("), context);
+  for (const [time, expected] of [[14.99, 0], [15, 1], [29.99, 1], [30, 2], [45, 3], [60, 4], [75, 5], [90, 6], [105, 7], [120, 8], [135, 8]]) {
+    context.tNow = time; context.rechargeGrenades(); assert.equal(context.charges["steel-bars"], expected);
+  }
+  assert.deepEqual(messages, Array(8).fill("STEEL BARS RECHARGED"));
+  delete context.charges["steel-bars"];
+  context.tNow = 150; context.rechargeGrenades();
+  assert.equal(context.charges["steel-bars"], undefined, "unused bars start at capacity");
+  context.selectedOperatorId = "custom";
+  context.charges["steel-bars"] = 0;
+  context.tNow = 165; context.rechargeGrenades();
+  assert.equal(context.charges["steel-bars"], 0, "other operators do not recharge steel bars");
+});
+
+test("steel-bar capacity applies to starting supplies and metal pickups", () => {
+  const context = {
+    selectedOperatorId: "skanska", modelDefs: { "steel-bars": { parts: [], mounts: {} } },
+    customOf: () => ({}), kinds: { FORTIFICATION: { held: true, uses: 4, mag: Infinity } },
+    buildPolys: () => [{ v: [[0, 0, 0], [1, 1, 1]] }], attachmentParts: () => [],
+    weaponKeychainParts: () => [], attachmentOptions: {}, weapons: {}, charges: {},
+    loadout: Object.fromEntries(["primary", "secondary", "breaching", "gadget", "equipment"].map((slot) => [slot, "steel-bars"])),
+    loadoutSlots: ["primary", "secondary", "breaching", "gadget", "equipment"].map((id) =>
+      ({ id, items: [{ id: "steel-bars", type: "FORTIFICATION" }] }))
+  };
+  vm.runInNewContext(section(html, "      function buildWeapon(", "      const wpn =") +
+    section(html, "      function refreshWeapons()", "      // ---- Target dummies ----") +
+    section(html, "      function usePickup(", "      function collectPickups()"), context);
+  const item = { id: "steel-bars", type: "FORTIFICATION" };
+  assert.equal(context.buildWeapon(item).kind.uses, 8);
+  assert.equal(context.usePickup("metal", false), false, "unused bars start at capacity");
+  context.charges["steel-bars"] = 7;
+  assert.equal(context.usePickup("metal", true), true);
+  assert.equal(context.charges["steel-bars"], 7);
+  assert.equal(context.usePickup("metal", false), true);
+  assert.equal(context.charges["steel-bars"], 8);
+  context.selectedOperatorId = "custom";
+  assert.equal(context.buildWeapon(item).kind.uses, 4);
+  context.refreshWeapons();
+  assert.equal(context.charges["steel-bars"], 4, "switching operators respects the new capacity");
+  context.charges["steel-bars"] = 3;
+  assert.equal(context.usePickup("metal", false), true);
+  assert.equal(context.charges["steel-bars"], 4);
+});
+
 test("client and server shield planes agree for standing, crouching, leaning and rear shots", () => {
   const client = { Math, EYE: 1.8, CROUCH_EYE: 1.05 };
   vm.runInNewContext(section(html, "      function shieldHitDistance(", "      const hudMsg ="), client);

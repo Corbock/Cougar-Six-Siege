@@ -1502,7 +1502,7 @@
       { id: "ms-c", name: "Ms C", ability: "COVER FIRE · Ballistic Shield includes a P45 sidearm. Frag grenades recharge every 15 seconds.", loadout: { primary: "mk18", secondary: "p45", breaching: "sledgehammer", gadget: "shield", equipment: "frag" } },
       { id: "ms-a", name: "Ms A", ability: "RAPID FIRE · Reloads faster and carries larger magazines with more reserve ammunition.", loadout: { primary: "vector", secondary: "rattler", breaching: "sledgehammer", gadget: "medkit", equipment: "flash" } },
       { id: "hallway-monitor", name: "Hallway Monitor", ability: "Moves faster and deploys a camera drone. Longwatch comes with a scope.", loadout: { primary: "longwatch", secondary: "magnum", breaching: "sledgehammer", gadget: "camera-drone", equipment: "smoke" } },
-      { id: "skanska", name: "Skanska", ability: "CONSTRUCTION · Can place unlimited barricades. Hammer weapons deal bonus damage to full-health enemies.", loadout: { primary: "hammer", secondary: "p45", breaching: "sledgehammer", gadget: "steel-bars", equipment: "claymore" } },
+      { id: "skanska", name: "Skanska", ability: "CONSTRUCTION · Can place unlimited barricades and recharges steel bars. Hammer weapons deal bonus damage to full-health enemies.", loadout: { primary: "hammer", secondary: "p45", breaching: "sledgehammer", gadget: "steel-bars", equipment: "claymore" } },
       { id: "pyromaniac", name: "Pyromaniac", ability: "FIRE IMMUNITY · Stronger F 451 flames and a paint can that leaves ignitable white paint; Molotovs recharge over time.", loadout: { primary: "f451", secondary: "p45", breaching: "sledgehammer", gadget: "paint-can", equipment: "molotov" } },
       { id: "custom", name: "Custom", ability: "Base stats and weapons. Choose a primary, secondary, breaching weapon, gadget, and equipment.", loadout: { primary: "mk18", secondary: "p45", breaching: "sledgehammer", gadget: "drone", equipment: "frag" } }
     ];
@@ -1858,7 +1858,7 @@
       { id: "cold-front", name: "Cold Front", src: "assets/skin-cold-front.svg" },
       { id: "afterimage", name: "Afterimage", src: "assets/skin-afterimage.svg" },
       { id: "verdant-circuit", name: "Verdant Circuit", src: "assets/skin-verdant-circuit.svg" },
-      { id: "night-watch", name: "Night Watch", src: "assets/skin-night-watch.svg" }
+      { id: "night-watch", name: "Night Watch", src: "assets/skin-night-watch.JPEG" }
     ];
     const faceSkin = { id: "operator-face", img: null };
     const faceSkinPhoto = new Image();
@@ -3956,6 +3956,7 @@
         const def = modelDefs[item.id], cfg = customOf(item);
         const baseKind = kinds[item.type];
         const configuredKind = { ...baseKind, ...item.weapon };
+        if (item.id === "steel-bars" && selectedOperatorId === "skanska") configuredKind.uses = 8;
         if (item.family === "Shotgun") {
           if (cfg.muzzle === "sawed-off") Object.assign(configuredKind, { spread: .11, ...(configuredKind.slug ? {} : { pellets: 12 }), rangeMult: .55 });
           else if (cfg.muzzle === "long-barrel") Object.assign(configuredKind, { spread: .02, rangeMult: 1.5 });
@@ -3993,6 +3994,8 @@
       const shieldWeapon = (equipped) => equipped.item.id === "shield" && loadout.secondary === "p45" ? weapons.p45 : equipped;
       function refreshWeapons() {
         ["primary", "secondary", "breaching", "gadget", "equipment"].forEach((id) => { const item = loadoutSlots.find((sl) => sl.id === id).items.find((it) => it.id === loadout[id]); weapons[item.id] = buildWeapon(item); });
+        if (loadout.gadget === "steel-bars" && charges["steel-bars"] != null)
+          charges["steel-bars"] = Math.min(charges["steel-bars"], weapons["steel-bars"].kind.uses);
       }
 
       // ---- Target dummies ----
@@ -4041,7 +4044,7 @@
         const base = state.y - (state.crouched ? CROUCH_EYE : EYE);
         const charm = keychains.find((entry) => entry.id === appearance.keychain) || keychains[0];
         const polys = [...model.polys, ...buildPolys(weaponKeychainParts({ id: itemId, dmg: true }, { keychain: charm.id, rankDivision: state.rankDivision }))];
-        const skin = weaponSkin(itemId, appearance.skin);
+        const skin = typeof skins === "undefined" ? null : skins.find((entry) => entry.id === appearance.skin && entry.img.complete && entry.img.naturalWidth);
         const paintSkin = typeof skins === "undefined" ? null : skins.find((entry) => entry.id === appearance.paintSkin && entry.img.complete && entry.img.naturalWidth);
         const transform = (p) => {
           const x = (p[0] - model.mid[0]) * scale, y = (p[1] - model.mid[1]) * scale, z = (p[2] - model.mid[2]) * scale;
@@ -4527,7 +4530,6 @@
         crouched = false; eyeHeight = EYE; lean = 0; spectate.id = null;
         if (spawn) { cam.x = spawn.x; cam.y = spawn.y ?? EYE; cam.z = spawn.z; cam.yaw = spawn.yaw; cam.pitch = 0; cam.vy = 0; }
         refreshWeapons(); resetBarricades(); curSlot = "primary"; mouseDown = false; mouseAim = false;
-        Object.values(weapons).forEach((w) => { if (!w.kind.held && !w.kind.melee) { w.ammo = w.kind.mag; w.reserve = w.kind.mag * 4; w.reloadEnd = 0; } });
       }
       function safeDeath(killerId) {
         spectate.id = killerId;
@@ -4543,9 +4545,8 @@
         crouched = false; eyeHeight = EYE; lean = 0; spectate.id = null;
         Object.assign(cam, spawn, { pitch: 0, vy: 0 });
         refreshWeapons(); curSlot = "primary"; mouseDown = false; mouseAim = false;
-        Object.values(weapons).forEach((w) => { if (!w.kind.held && !w.kind.melee) { w.ammo = w.kind.mag; w.reserve = w.kind.mag * 4; w.reloadEnd = 0; } });
-        Object.keys(charges).forEach((key) => delete charges[key]);
-        drone.uses = 3; drone.cameraDestroyed = false; drone.companions = []; drone.tags.clear();
+        refillPlayerSupplies();
+        barricadeActionStart = -1; medkitActionStart = -1; grenadeThrowAction = null;
         say("RESPAWNED · 3S DAMAGE IMMUNITY");
       }
       // Breaks the intact cells nearest the impact point regardless of their health
@@ -4881,7 +4882,7 @@
         return true;
       };
       const WOODS = ["#8b5e34", "#7a4f2a", "#9a6a3c", "#6e4624"];
-      let barricades = [], debris = [], barCount = 6;
+      let barricades = [], debris = [], barCount = 6, safeBarCount = 6;
       const inCollider = (p) => colliders.some((c) => p[0] > c.x0 && p[0] < c.x1 && p[1] > c.y0 && p[1] < c.y1 && p[2] > c.z0 && p[2] < c.z1);
       const clearance = (o, d, max) => { let t = max; for (const c of colliders) { const h = rayBox(o, d, c); if (h < t) t = h; } return t; };
       const axisDir = (a, s) => { const d = [0, 0, 0]; d[a] = s; return d; };
@@ -5269,7 +5270,18 @@
         return b;
       }
       function clearBarricades() { barricades.forEach((b) => b.solids.forEach((s) => { const i = colliders.indexOf(s); if (i >= 0) colliders.splice(i, 1); })); barricades = []; }
-      function resetBarricades() { clearBarricades(); remoteBarricadeActions.clear(); barricadeActionStart = -1; grenadeThrowAction = null; debris = []; projectiles = []; smokes = []; firePatches = []; paintPuddles = []; toxicZones = []; paintCanPourStartedAt = -1; paintCanPourStoppedAt = -1; paintCanPouring = false; paintCanActiveSpillId = null; shieldImpacts = []; paintMarks = []; barCount = selectedOperatorId === "skanska" ? Infinity : defending() ? 12 : 6; Object.keys(charges).forEach((k) => delete charges[k]); drone.uses = 3; drone.cameraDestroyed = false; drone.companions = []; drone.tags.clear(); nextGrenadeRecharge = tNow + 15; seedBarricades(); resetPickups(); }
+      function refillPlayerSupplies() {
+        Object.values(weapons).forEach((w) => {
+          if (!w.kind.held && !w.kind.melee) { w.ammo = w.kind.mag; w.reserve = w.kind.mag * 4; w.reloadEnd = 0; }
+          w.crowbarUses = 3;
+        });
+        safeBarCount = defending() ? 12 : 6;
+        barCount = selectedOperatorId === "skanska" ? Infinity : safeBarCount;
+        Object.keys(charges).forEach((key) => delete charges[key]);
+        drone.uses = 3; drone.cameraDestroyed = false; drone.companions = []; drone.tags.clear();
+        nextGrenadeRecharge = tNow + 15;
+      }
+      function resetBarricades() { clearBarricades(); remoteBarricadeActions.clear(); barricadeActionStart = -1; grenadeThrowAction = null; debris = []; projectiles = []; smokes = []; firePatches = []; paintPuddles = []; toxicZones = []; paintCanPourStartedAt = -1; paintCanPourStoppedAt = -1; paintCanPouring = false; paintCanActiveSpillId = null; shieldImpacts = []; paintMarks = []; refillPlayerSupplies(); seedBarricades(); resetPickups(); }
       // ---- Pre-built barricades and supply pickups ----
       // ax is the wall normal (0 = x, 2 = z), n the wall plane, a0..a1 the opening along the other axis
       function seedBarricades() {
@@ -5339,9 +5351,10 @@
           return true;
         }
         if (kind === "metal") {
-          const cur = charges["steel-bars"] ?? 4;
-          if (cur >= 4) return false;
-          if (!dry) charges["steel-bars"] = Math.min(4, cur + 2);
+          const cap = selectedOperatorId === "skanska" ? 8 : 4;
+          const cur = charges["steel-bars"] ?? cap;
+          if (cur >= cap) return false;
+          if (!dry) charges["steel-bars"] = Math.min(cap, cur + 2);
           return true;
         }
         if (kind === "medkit") {
@@ -5542,8 +5555,10 @@
               wall.bar.dirty = true;
             }
             sendMatch({ type: "bar", op: "unsteel", id: wall.bar.id, p });
-            if (intact && loadout.gadget === "steel-bars")
-              charges["steel-bars"] = Math.min(4, (charges["steel-bars"] ?? weapons["steel-bars"].kind.uses) + 1);
+            if (intact && loadout.gadget === "steel-bars") {
+              const cap = weapons["steel-bars"].kind.uses, current = charges["steel-bars"] ?? cap;
+              if (current < cap) charges["steel-bars"] = current + 1;
+            }
             w.crowbarUses--;
             say(w.crowbarUses ? "REINFORCEMENT REMOVED" : "CROWBAR EDGE BROKE");
             recordHit(w.item.id); mark(false);
@@ -6122,10 +6137,10 @@
       }
       function rechargeGrenades() {
         if (tNow < nextGrenadeRecharge) return;
-        const id = selectedOperatorId === "ms-c" ? "frag" : selectedOperatorId === "mr-l" ? loadout.equipment : selectedOperatorId === "pyromaniac" ? "molotov" : null;
+        const id = selectedOperatorId === "ms-c" ? "frag" : selectedOperatorId === "mr-l" ? loadout.equipment : selectedOperatorId === "pyromaniac" ? "molotov" : selectedOperatorId === "skanska" ? "steel-bars" : null;
         if (!id) return;
         const current = charges[id] ?? weapons[id].kind.uses;
-        if (current < weapons[id].kind.uses) { charges[id] = current + 1; say(id === "frag" ? "FRAG RECHARGED" : id === "molotov" ? "MOLOTOV RECHARGED" : "TORNADO RECHARGED"); }
+        if (current < weapons[id].kind.uses) { charges[id] = current + 1; say(id === "frag" ? "FRAG RECHARGED" : id === "molotov" ? "MOLOTOV RECHARGED" : id === "steel-bars" ? "STEEL BARS RECHARGED" : "TORNADO RECHARGED"); }
         nextGrenadeRecharge = tNow + 15;
       }
       function setSmoke(program, on) {
@@ -7023,8 +7038,12 @@
         bySkin.forEach((qs, sk) => {
           if (!skinTex[sk.id]) {
             const t = skinTex[sk.id] = gl.createTexture();
+            const textureCanvas = document.createElement("canvas");
+            textureCanvas.width = 512;
+            textureCanvas.height = 512;
+            textureCanvas.getContext("2d").drawImage(sk.img, 0, 0, 512, 512);
             gl.bindTexture(gl.TEXTURE_2D, t);
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sk.img);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureCanvas);
             gl.generateMipmap(gl.TEXTURE_2D);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
@@ -7561,14 +7580,14 @@
       const menuSettings = document.querySelector("#field-menu-settings-view");
       const operatorList = document.querySelector("#field-operator-list");
       const settingsHome = settingsPanel.parentNode, settingsNext = settingsPanel.nextSibling;
-      const canChangeOperator = () => !multiplayer.match ||
+      const canChangeOperator = () => !multiplayer.match || safeMatch() ||
         (multiplayer.round?.phase === "prep" && performance.now() < multiplayer.round.endsAt);
       function updateOperatorMenu() {
         if (fieldMenu.hidden) return;
         const allowed = canChangeOperator();
         document.querySelector("#field-menu-operators").disabled = !allowed;
         document.querySelector("#field-menu-operator-status").textContent = allowed ?
-          (multiplayer.match ? "Choose your operator during preparation." : "Choose your operator.") :
+          (multiplayer.match && !safeMatch() ? "Choose your operator during preparation." : "Choose your operator.") :
           "Operator changes are available during preparation only.";
         operatorList.querySelectorAll("button").forEach((button) => {
           button.disabled = !allowed;
@@ -7627,15 +7646,16 @@
         button.append(name, ability);
         button.addEventListener("click", () => {
           if (!canChangeOperator()) return updateOperatorMenu();
+          if (safeMatch() && operator.id === selectedOperatorId) return;
           cancelDroneDeploy();
           if (drone.active) recallDrone();
-          drone.companions = []; drone.tags.clear(); drone.uses = 3;
+          drone.companions = []; drone.tags.clear();
+          if (safeMatch() && barCount !== Infinity) safeBarCount = barCount;
           selectOperator(operator.id);
-          Object.keys(weapons).forEach((id) => delete weapons[id]);
+          if (!safeMatch()) Object.keys(weapons).forEach((id) => delete weapons[id]);
           refreshWeapons(); curSlot = "primary";
-          Object.keys(charges).forEach((key) => delete charges[key]);
-          barCount = selectedOperatorId === "skanska" ? Infinity : defending() ? 12 : 6;
-          nextGrenadeRecharge = tNow + 15;
+          if (safeMatch()) barCount = selectedOperatorId === "skanska" ? Infinity : safeBarCount;
+          else refillPlayerSupplies();
           updateOperatorMenu();
         });
         operatorList.appendChild(button);
@@ -7765,7 +7785,7 @@
         if (!practice && multiplayer.match?.mode === "capture-safe") sendMatch({ type: "sync_safe_drops" });
         if (zombieMode) startZombieRound(1);
         running = true; last = performance.now(); lastRender = 0; lastHudAt = 0; requestAnimationFrame(frame);
-        if (!practice && multiplayer.match && canChangeOperator()) openOperatorMenu();
+        if (!practice && multiplayer.match && !safeMatch() && canChangeOperator()) openOperatorMenu();
         else canvas.requestPointerLock && canvas.requestPointerLock();
       } };
     })();

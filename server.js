@@ -62,7 +62,8 @@ const playerMaxHealth = (player) => Object.values(playerLoadout(player) || {}).i
 const paintColors = ["#f6df35", "#f04c9b", "#32a6ef", "#70df45", "#f78a30", "#a765e9", "#d6dad2"];
 const rankPaintColors = ["#c47c4c", "#c3d0d5", "#efc94e", "#83e3f2", "#35dc56"];
 const rankHats = ["rank-bronze", "rank-silver", "rank-gold", "rank-diamond", "rank-real"];
-const weaponSkins = new Set(["none", "night-digital", "tiger-stripe", "circuit", "ember"]);
+const weaponSkins = new Set(["none", "night-digital", "tiger-stripe", "circuit", "ember",
+  "copperhead", "cold-front", "afterimage", "verdant-circuit", "night-watch"]);
 const weaponKeychains = new Set(["none", "cougar-tag", "lucky-star", "lucky-dice", "mini-drone", "rank-emblem"]);
 const rankRewardAllowed = (player, tier) => Boolean(player.rankId) && tier >= 0 && tier < 5 && (player.highestRankPoints || 0) >= tier * 300;
 const paintAllowed = (color, player) => paintColors.includes(color) || rankRewardAllowed(player, rankPaintColors.indexOf(color));
@@ -632,9 +633,13 @@ function tickSafes(match, now) {
     player.health = playerMaxHealth(player);
     player.medkits = 3;
     player.paintCanRemaining = 100;
+    player.lastHealAt = 0;
+    player.lastShotAt = 0;
+    player.lastFlameShotAt = 0;
     player.burning = null;
     player.flamethrowerExposure = null;
     player.droneLock = null;
+    player.lastDroneShotAt = 0;
     player.destroyedDrones = new Set();
     player.cameraDroneDestroyed = false;
     player.state = { ...player.spawn, pitch: 0, crouched: false, lean: 0, droneState: null };
@@ -1072,7 +1077,7 @@ function handleMessage(player, raw) {
   }
   if (message.type === "select_operator") {
     const match = player.matchId ? matches.get(player.matchId) : null;
-    if ((!player.matchId || (match?.phase === "prep" && Date.now() < match.phaseEnd)) && operatorIds.has(message.operatorId)) {
+    if ((!player.matchId || match?.mode === "capture-safe" || (match?.phase === "prep" && Date.now() < match.phaseEnd)) && operatorIds.has(message.operatorId)) {
       player.operatorId = message.operatorId;
       player.operatorLoadout = { ...operatorKits[message.operatorId] };
       if (message.loadout && typeof message.loadout === "object") {
@@ -1085,7 +1090,8 @@ function handleMessage(player, raw) {
             player.operatorLoadout[slot] = itemId;
         }
       }
-      if (match) player.health = playerMaxHealth(player);
+      if (match) player.health = match.mode === "capture-safe"
+        ? Math.min(player.health, playerMaxHealth(player)) : playerMaxHealth(player);
     } else if (match) {
       sendPlayer(player, { type: "operator_rejected", operatorId: player.operatorId, loadout: playerLoadout(player) });
     }

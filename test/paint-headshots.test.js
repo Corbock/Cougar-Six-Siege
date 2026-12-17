@@ -34,7 +34,7 @@ function shooting() {
   } };
 }
 
-test("operators can only be changed during an active match's preparation phase", () => {
+test("round-based matches restrict operator changes to preparation; capture-safe preserves health", () => {
   const handler = section(server, '  if (message.type === "select_operator")', '  if (message.type === "create_party")');
   const match = { phase: "prep", phaseEnd: 2000 };
   const player = { matchId: "match", operatorId: "mr-m", customLoadout: {} };
@@ -56,6 +56,18 @@ test("operators can only be changed during an active match's preparation phase",
   match.phaseEnd = 1000;
   context.select(player, { type: "select_operator", operatorId: "mr-m" });
   assert.equal(player.operatorId, "custom");
+  match.mode = "capture-safe";
+  match.phase = "live";
+  player.health = 175;
+  context.select(player, { type: "select_operator", operatorId: "mr-m" });
+  assert.equal(player.operatorId, "mr-m");
+  assert.equal(player.health, 100);
+  player.health = 40;
+  context.select(player, { type: "select_operator", operatorId: "custom" });
+  assert.equal(player.health, 40);
+  player.health = 0;
+  context.select(player, { type: "select_operator", operatorId: "mr-m" });
+  assert.equal(player.health, 0);
 });
 
 test("all weapons eliminate on uncovered headshots except the shield-mounted P45", () => {

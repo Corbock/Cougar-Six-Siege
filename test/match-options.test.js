@@ -41,9 +41,12 @@ function menuSimulation() {
     mouseDown: true, mouseAim: true, recordingKeybind: null,
     multiplayer: { match: { matchId: "match" }, round: { phase: "prep", endsAt: 2000 } },
     performance: { now: () => 1000 }, selectedOperatorId: "mr-m",
-    operatorRoster: [{ id: "mr-m", name: "Mr M", ability: "Drone" }, { id: "custom", name: "Custom", ability: "Custom kit" }],
+    operatorRoster: [{ id: "mr-m", name: "Mr M", ability: "Drone" }, { id: "custom", name: "Custom", ability: "Custom kit" },
+      { id: "skanska", name: "Skanska", ability: "Construction" }],
     renderKeybinds() {}, cancelDroneDeploy() {}, recallDrone() {}, refreshWeapons() {}, defending: () => false,
     drone: { active: false, companions: [], tags: new Map(), uses: 3 }, weapons: {}, charges: {}, tNow: 1,
+    safeMatch: () => context.multiplayer.match?.mode === "capture-safe",
+    refillPlayerSupplies() {}, barCount: 6, safeBarCount: 6,
     selectOperator(id) { context.selectedOperatorId = id; selection.push(id); }, close() { departures.push(true); },
     say() {}, loadout: {}, inputKey: (event) => event.key.toLowerCase(), currentKeybinds: {}, isDead: () => false
   };
@@ -101,7 +104,30 @@ test("round operator menu allows preparation choices and locks them once live", 
   sim.context.menuApi.openOperatorMenu();
   assert.equal(sim.elements["#field-menu"].hidden, true);
   assert.match(html, /fieldView\.beginRound\(message\.spawn\);\s*fieldView\.openOperatorMenu\(\);/);
-  assert.match(html, /!practice && multiplayer\.match && canChangeOperator\(\)\) openOperatorMenu\(\)/);
+  assert.match(html, /!practice && multiplayer\.match && !safeMatch\(\) && canChangeOperator\(\)\) openOperatorMenu\(\)/);
+});
+
+test("capture-safe operator menu stays available and preserves supplies across changes", () => {
+  const sim = menuSimulation();
+  sim.context.multiplayer.match.mode = "capture-safe";
+  sim.context.multiplayer.round.phase = "live";
+  sim.context.barCount = 2;
+  sim.context.charges.frag = 0;
+  sim.context.drone.uses = 1;
+  sim.context.weapons.vector = { ammo: 2 };
+  sim.context.menuApi.openOperatorMenu();
+  const buttons = sim.elements["#field-operator-list"].children;
+  assert.ok(buttons.every((button) => !button.disabled));
+  buttons[1].click();
+  assert.deepEqual(sim.selection, ["custom"]);
+  assert.equal(sim.context.barCount, 2);
+  assert.equal(sim.context.charges.frag, 0);
+  assert.equal(sim.context.drone.uses, 1);
+  assert.equal(sim.context.weapons.vector.ammo, 2);
+  buttons[2].click();
+  assert.equal(sim.context.barCount, Infinity);
+  buttons[0].click();
+  assert.equal(sim.context.barCount, 2);
 });
 
 test("online operator changes propagate during preparation and are rejected live", async (testContext) => {

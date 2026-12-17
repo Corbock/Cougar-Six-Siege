@@ -16,7 +16,7 @@ function section(start, end) {
 function game() {
   const context = {
     Math: Object.assign(Object.create(Math), { random: () => .75 }), ZombieNavigation: nav, GrandCanyon, FieldObjectiveSites,
-    isCanyon: () => false, loadoutMaxHealth: () => 100,
+    isCanyon: () => false, safeMatch: () => false, loadoutMaxHealth: () => 100,
     HL: 60, ZB: 55, TOP: 7.2, BX: 35.5, Z0: 37.65, SX1: 11.4, EYE: 1.8, CROUCH_EYE: 1.05, BARRIER_LIMIT: .75, eyeHeight: 1.8,
     colliders: [], cam: { x: 0, y: 1.8, z: 0 }, drone: { active: false },
     multiplayer: { objectives: [], match: null }, keys: new Set(), currentKeybinds: { interact: "e" },

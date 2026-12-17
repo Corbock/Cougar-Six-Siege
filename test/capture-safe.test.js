@@ -59,10 +59,21 @@ test("safes capture after two seconds, drop on death, keep their timer, and rewa
   assert.equal(safe.carrierId, null);
   assert.equal(safe.x, carrier.state.x);
   assert.equal(safe.endsAt, 162000);
+  Object.assign(carrier, { medkits: 0, paintCanRemaining: 0, lastHealAt: 107999,
+    lastShotAt: 107999, lastFlameShotAt: 107999, lastDroneShotAt: 107999,
+    destroyedDrones: new Set([1]), cameraDroneDestroyed: true });
   h.tick(107999);
   assert.equal(carrier.health, 0);
   h.tick(108000);
   assert.equal(carrier.health, 100);
+  assert.equal(carrier.medkits, 3);
+  assert.equal(carrier.paintCanRemaining, 100);
+  assert.equal(carrier.lastHealAt, 0);
+  assert.equal(carrier.lastShotAt, 0);
+  assert.equal(carrier.lastFlameShotAt, 0);
+  assert.equal(carrier.lastDroneShotAt, 0);
+  assert.equal(carrier.destroyedDrones.size, 0);
+  assert.equal(carrier.cameraDroneDestroyed, false);
   h.damage(killer, carrier, 100, 110999);
   assert.equal(carrier.health, 100);
   h.damage(killer, carrier, 1, 111000);
@@ -70,6 +81,40 @@ test("safes capture after two seconds, drop on death, keep their timer, and rewa
   h.tick(162000);
   assert.deepEqual(h.rewards.map((r) => [r.player, r.count]), [[killer.id, 1]]);
   assert.ok(!h.match.objectives.includes(safe));
+});
+
+test("safe respawn refills personal supplies without resetting the shared world", () => {
+  const html = fs.readFileSync("index.html", "utf8");
+  const slice = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+  const weapon = { kind: { mag: 30 }, ammo: 0, reserve: 1, reloadEnd: 5, crowbarUses: 0 };
+  const barricades = [{ id: "shared" }], projectiles = [{ id: "projectile" }];
+  const context = {
+    performance: { now: () => 1000 }, weapons: { rifle: weapon },
+    charges: { frag: 0, medkit: 0 }, drone: { uses: 0, cameraDestroyed: true, companions: [1], tags: new Set([1]), active: false },
+    cam: {}, spectate: { id: "killer" }, interactState: { id: "safe" },
+    selectedOperatorId: "mr-m", defending: () => false, tNow: 50, EYE: 1.8,
+    safeRespawnAt: 5, safeImmuneUntil: 0, crouched: true, eyeHeight: 1, lean: 1,
+    curSlot: "gadget", mouseDown: true, mouseAim: true, barCount: 0, safeBarCount: 0,
+    nextGrenadeRecharge: 0, barricadeActionStart: 2, medkitActionStart: 2, grenadeThrowAction: {},
+    barricades, projectiles, cancelDroneDeploy() {}, recallDrone() {}, refreshWeapons() {}, say() {}
+  };
+  vm.runInNewContext(`${slice("      function refillPlayerSupplies()", "      function resetBarricades()")}
+    ${slice("      function safeRespawn(", "      // Breaks the intact cells")}
+    safeRespawn({ x: 4, y: 1.8, z: 8, yaw: 0 }, 3000);`, context);
+  assert.equal(weapon.ammo, 30);
+  assert.equal(weapon.reserve, 120);
+  assert.equal(weapon.reloadEnd, 0);
+  assert.equal(weapon.crowbarUses, 3);
+  assert.equal(context.barCount, 6);
+  assert.equal(Object.keys(context.charges).length, 0);
+  assert.equal(context.drone.uses, 3);
+  assert.equal(context.drone.cameraDestroyed, false);
+  assert.equal(context.nextGrenadeRecharge, 65);
+  assert.equal(context.safeImmuneUntil, 4000);
+  assert.equal(context.barricades, barricades);
+  assert.equal(context.projectiles, projectiles);
+  assert.equal(barricades.length, 1);
+  assert.equal(projectiles.length, 1);
 });
 
 test("safes need two players and are capped at one until more than two players are present", () => {
@@ -238,6 +283,8 @@ test("joining a continuous FFA lets players from the same spawn side kill", { ti
   assert.equal(new Set(found.map((m) => m.team)).size, 3);
   const carrierIndex = found.findIndex((entry, i) => found.some((other, j) => i !== j && Math.sign(other.spawn.z) === Math.sign(entry.spawn.z)));
   const killerIndex = found.findIndex((entry, i) => i !== carrierIndex && Math.sign(entry.spawn.z) === Math.sign(found[carrierIndex].spawn.z));
+  send(killerIndex, { type: "select_operator", operatorId: "ms-a" });
+  await wait(() => messages[killerIndex].some((m) => m.type === "snapshot" && m.players.some((p) => p.id === found[killerIndex].team && p.operatorId === "ms-a")), "Live operator change was rejected");
   const safe = (await wait(() => messages[0].find((m) => m.type === "snapshot" && m.objectives.some((o) => o.kind === "safe")), "Safes did not spawn")).objectives.find((o) => o.kind === "safe");
   const place = (i, x, y, z) => send(i, { type: "state", state: { x, y, z, yaw: 0, pitch: 0, activeSlot: "primary" } });
   place(carrierIndex, safe.x, safe.y + 1.8, safe.z);
@@ -248,6 +295,9 @@ test("joining a continuous FFA lets players from the same spawn side kill", { ti
   send(killerIndex, { type: "shoot", targetId: found[carrierIndex].team, damage: 55, direction: { x: 0, y: 0, z: 1 } });
   const death = await wait(() => messages[carrierIndex].find((m) => m.type === "player_damaged" && m.playerId === found[carrierIndex].team && m.health === 0), "Same-side player not killed");
   assert.equal(death.killerId, found[killerIndex].team);
+  send(carrierIndex, { type: "select_operator", operatorId: "custom", loadout: { primary: "cougar-blade" } });
+  const deadChange = await wait(() => messages[carrierIndex].find((m) => m.type === "snapshot" && m.players.some((p) => p.id === found[carrierIndex].team && p.operatorId === "custom")), "Dead operator change was rejected");
+  assert.equal(deadChange.players.find((p) => p.id === found[carrierIndex].team).health, 0);
   const dropped = await wait(() => messages[carrierIndex].find((m) => m.type === "snapshot" && m.objectives.some((o) => o.id === safe.id && o.timerMs > 0 && !o.carrierId)), "Safe did not drop");
   assert.ok(dropped.objectives.find((o) => o.id === safe.id).timerMs > 50000);
   send(killerIndex, { type: "sync_safe_drops" });
@@ -255,12 +305,13 @@ test("joining a continuous FFA lets players from the same spawn side kill", { ti
   assert.ok(syncedDrops.drops.some((drop) => drop.kind === "ammo"));
   const respawn = await wait(() => messages[carrierIndex].find((m) => m.type === "safe_respawn"), "Player did not respawn", 6500);
   assert.equal(respawn.immunityMs, 3000);
+  assert.equal(respawn.health, 300);
   place(killerIndex, respawn.spawn.x, respawn.spawn.y, respawn.spawn.z - 5);
   await new Promise((resolve) => setTimeout(resolve, 150));
   send(killerIndex, { type: "shoot", targetId: found[carrierIndex].team, damage: 55, direction: { x: 0, y: 0, z: 1 } });
   await new Promise((resolve) => setTimeout(resolve, 150));
   const latest = messages[carrierIndex].filter((m) => m.type === "snapshot").at(-1);
-  assert.equal(latest.players.find((p) => p.id === found[carrierIndex].team).health, 100);
+  assert.equal(latest.players.find((p) => p.id === found[carrierIndex].team).health, 300);
   assert.ok(!messages[carrierIndex].some((m) => m.type === "round_end"));
 });
 

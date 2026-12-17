@@ -136,6 +136,10 @@ test("new wraps are available for every weapon and operator paint", () => {
     weaponRewardKey: (id) => `weapon:${id}`, karambitRewardKey: "weapon:karambit"
   };
   vm.runInNewContext(`${skinsSource}\nglobalThis.skins = skins;`, context);
+  const serverSource = fs.readFileSync("server.js", "utf8");
+  const serverSkinDeclaration = serverSource.match(/const weaponSkins = new Set\(\[[\s\S]*?\]\);/);
+  assert.ok(serverSkinDeclaration, "Server skin allowlist must exist");
+  const serverSkins = vm.runInNewContext(`${serverSkinDeclaration[0]}\nweaponSkins`);
   vm.runInNewContext(`${slots}\nconst packWeapons = [...new Map(loadoutSlots.flatMap((slot) => slot.items)
     .filter((item) => item.dmg).map((item) => [item.id, item])).values()];\n${pairs}\nglobalThis.packWeapons = packWeapons;\nglobalThis.packPairs = packPairs;`, context);
 
@@ -144,6 +148,7 @@ test("new wraps are available for every weapon and operator paint", () => {
     const skin = context.skins.find((entry) => entry.id === id);
     assert.ok(skin, `${id} must be registered`);
     assert.ok(fs.existsSync(skin.src), `${skin.src} must exist`);
+    assert.ok(serverSkins.has(id), `${id} must be accepted in multiplayer`);
     assert.ok(context.packPairs.includes(`operator:${id}`), `${id} must be available as operator paint`);
     for (const weapon of context.packWeapons)
       assert.ok(context.packPairs.includes(`${weapon.id}:${id}`), `${id} must be available for ${weapon.id}`);

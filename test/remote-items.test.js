@@ -11,12 +11,12 @@ function section(start, end) {
 }
 
 function simulation() {
-  const testSkin = { id: "test-skin" };
+  const testSkin = { id: "test-skin", img: { complete: true, naturalWidth: 512 } };
   const context = { Math, ArrayBuffer, DataView, Uint8Array, TextDecoder, EYE: 1.8, CROUCH_EYE: 1.05, tNow: 0, barricadeBuildDuration: 1.35,
     remoteBarricadeActions: new Map(), paintColors: [{ c: "#f6df35" }],
     finishes: [{ c: "#4b504a" }, { c: "#b49c68" }], customOf: () => ({ finish: 0 }),
     faceSkin: { id: "face", img: { width: 256, height: 256 } },
-    skins: [{ id: "circuit", img: { complete: true, naturalWidth: 512 } }], materials: {
+    skins: [{ id: "circuit", img: { complete: true, naturalWidth: 512 } }, testSkin], materials: {
     body: "#3d413c", dark: "#252825", metal: "#80857a", blade: "#9da8ad", edge: "#e5eaeb", accent: "#d3ef59", glass: "#4fa3b8", red: "#df563c"
   }, keychains: [
     { id: "none", name: "None", color: "#3d413c", shape: "none" },
@@ -652,6 +652,7 @@ test("medkit uses its GLB mesh with separate animated lid geometry", () => {
 
 test("equipped weapon keychains and skins appear on third-person weapon models", () => {
   const sim = simulation(), state = { x: 0, y: 1.8, z: 0, yaw: 0, pitch: 0, activeSlot: "primary" };
+  sim.weaponSkin = () => null;
   const plain = [], customized = [];
   sim.worldItemQuads(plain, "mk18", state);
   sim.worldItemQuads(customized, "mk18", state, .28, "#f6df35", { keychain: "cougar-tag", skin: "test-skin", paintSkin: "circuit" });
@@ -822,24 +823,29 @@ test("operator portrait is resized to a power-of-two texture before WebGL upload
 });
 
 test("world textures use the camera transform while viewmodel textures remain camera-relative", () => {
-  const uniforms = [], shaders = [];
+  const uniforms = [], shaders = [], uploads = [], drawn = [];
+  const canvas = { width: 0, height: 0, getContext: () => ({ drawImage: (...args) => drawn.push(args) }) };
   const gl = { VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, TEXTURE_2D: 3, RGBA: 4, UNSIGNED_BYTE: 5,
     TEXTURE_MIN_FILTER: 6, TEXTURE_MAG_FILTER: 7, LINEAR_MIPMAP_LINEAR: 8, LINEAR: 9,
     TEXTURE_WRAP_S: 10, TEXTURE_WRAP_T: 11, REPEAT: 12, ARRAY_BUFFER: 13, DYNAMIC_DRAW: 14, FLOAT: 15, TRIANGLES: 16,
     drawingBufferWidth: 800, drawingBufferHeight: 600, createProgram: () => ({}), createShader: () => ({}),
     shaderSource: (_shader, source) => shaders.push(source), compileShader() {}, attachShader() {}, linkProgram() {},
-    createBuffer: () => ({}), createTexture: () => ({}), bindTexture() {}, texImage2D() {}, generateMipmap() {},
+    createBuffer: () => ({}), createTexture: () => ({}), bindTexture() {}, texImage2D: (...args) => uploads.push(args), generateMipmap() {},
     texParameteri() {}, useProgram() {}, getUniformLocation: (_program, name) => name,
     uniform2f() {}, uniform3f: (name, ...values) => uniforms.push([name, ...values]),
     uniform4f: (name, ...values) => uniforms.push([name, ...values]), uniform1i() {},
     getAttribLocation: () => 0, bindBuffer() {}, bufferData() {}, enableVertexAttribArray() {},
     vertexAttribPointer() {}, drawArrays() {}, disableVertexAttribArray() {} };
-  const context = { gl, Math, Float32Array, Map, viewScale: 1.8, renderCam: { x: 8, y: 2, z: 4 },
+  const context = { gl, Math, Float32Array, Map, document: { createElement: () => canvas }, viewScale: 1.8, renderCam: { x: 8, y: 2, z: 4 },
     cam: { yaw: Math.PI / 2, pitch: 0 }, LIGHT: [.35, .8, .5], prog: {} };
   vm.runInNewContext(section("      const skinTex = {}", "      // Translucent red wall"), context);
   const quad = { pts: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
     uv: [[0, 0], [512, 0], [512, 512], [0, 512]], skin: { id: "test", img: {} } };
   context.drawSkinned([quad], true);
+  assert.equal(canvas.width, 512);
+  assert.equal(canvas.height, 512);
+  assert.deepEqual(drawn[0], [quad.skin.img, 0, 0, 512, 512]);
+  assert.equal(uploads[0].at(-1), canvas);
   assert.ok(shaders.some((source) => source.includes("vec3 d=p-cam") && source.includes("d.x*rot.x")));
   assert.deepEqual(uniforms.find((entry) => entry[0] === "cam"), ["cam", 8, 2, 4]);
   assert.ok(Math.abs(uniforms.find((entry) => entry[0] === "rot")[2] - 1) < 1e-10);
