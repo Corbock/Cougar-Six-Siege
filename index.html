@@ -947,7 +947,25 @@
       if (multiplayer.socket?.readyState === 1) multiplayer.socket.send(JSON.stringify({ type: "set_name", name }));
       showToast(`Name set to ${name}.`);
     });
-    const multiplayer = { round: null, vote: null, voteTicker: null, reconnectTimer: null, socket: null, connected: false, rankReady: false, playerId: null, party: null, queuedMode: null, match: null, safeGames: [], objectives: [], remotePlayers: new Map(), lastStateAt: 0, lastSnapshotAt: 0 };
+    const multiplayer = { round: null, vote: null, voteTicker: null, reconnectTimer: null, socket: null, connected: false, rankReady: false, playerId: null, party: null, queuedMode: null, match: null, safeGames: [], objectives: [], remotePlayers: new Map(), remoteStateSamples: new Map(), lastStateAt: 0, lastSnapshotAt: 0 };
+    function interpolateRemoteState(samples, at) {
+      if (!samples.length) return null;
+      const nextIndex = samples.findIndex((sample) => sample.at >= at);
+      if (nextIndex === 0) return samples[0].state;
+      if (nextIndex < 0) return samples[samples.length - 1].state;
+      const first = samples[nextIndex - 1], second = samples[nextIndex];
+      const amount = Math.max(0, Math.min(1, (at - first.at) / (second.at - first.at)));
+      const state = { ...second.state };
+      for (const key of ["x", "y", "z", "pitch", "lean"]) {
+        if (Number.isFinite(first.state[key]) && Number.isFinite(second.state[key]))
+          state[key] = first.state[key] + (second.state[key] - first.state[key]) * amount;
+      }
+      if (Number.isFinite(first.state.yaw) && Number.isFinite(second.state.yaw)) {
+        const difference = Math.atan2(Math.sin(second.state.yaw - first.state.yaw), Math.cos(second.state.yaw - first.state.yaw));
+        state.yaw = first.state.yaw + difference * amount;
+      }
+      return state;
+    }
     const rankTiers = [
       ["Bronze", "#b8733e"], ["Silver", "#aab8c3"], ["Gold", "#e2b63f"],
       ["Diamond", "#43c4dc"], ["Real", "#13c100"]
@@ -1229,6 +1247,7 @@
           renderSafeGames();
           multiplayer.queuedMode = null;
           multiplayer.remotePlayers.clear();
+          multiplayer.remoteStateSamples.clear();
           lobby.el.classList.remove("open");
           openField();
         }
@@ -1240,6 +1259,7 @@
           multiplayer.objectives = message.objectives || [];
           multiplayer.round = roundFrom(message);
           multiplayer.remotePlayers.clear();
+          multiplayer.remoteStateSamples.clear();
           fieldView.beginRound(message.spawn);
           fieldView.openOperatorMenu();
         }
@@ -1254,7 +1274,20 @@
           multiplayer.lastSnapshotAt = message.serverTime;
           multiplayer.match.players = message.players;
           multiplayer.objectives = message.objectives || [];
-          multiplayer.remotePlayers = new Map(message.players.filter((player) => player.id !== multiplayer.playerId).map((player) => [player.id, player]));
+          const receivedAt = performance.now();
+          const remotePlayers = new Map();
+          for (const player of message.players) {
+            if (player.id === multiplayer.playerId) continue;
+            const samples = multiplayer.remoteStateSamples.get(player.id) || [];
+            samples.push({ at: receivedAt, state: player.state });
+            if (samples.length > 8) samples.shift();
+            multiplayer.remoteStateSamples.set(player.id, samples);
+            remotePlayers.set(player.id, player);
+          }
+          for (const id of multiplayer.remoteStateSamples.keys()) {
+            if (!remotePlayers.has(id)) multiplayer.remoteStateSamples.delete(id);
+          }
+          multiplayer.remotePlayers = remotePlayers;
           if (Array.isArray(message.tornadoes)) fieldView.syncTornadoes(message.tornadoes);
         }
         if (message.type === "player_damaged" && multiplayer.match) {
@@ -1297,6 +1330,7 @@
           multiplayer.round = null;
           multiplayer.objectives = [];
           multiplayer.remotePlayers.clear();
+          multiplayer.remoteStateSamples.clear();
           fieldView.close();
           lobby.el.classList.add("open");
           lobbyStatus(message.reason || "Match ended.", !message.final);
@@ -2506,7 +2540,6 @@
       });
     medkitModelReady.catch((error) => console.error("Failed to load Medkit GLB:", error));
     const weaponModelsReady = Promise.all([mk18ModelReady, karambitModelReady, droneModelReady, bombDefuserModelReady, medkitModelReady]);
-
     function affineFromUv(uv, pts) {
       const [[u0, v0], [u1, v1], [u2, v2]] = uv, det = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
       if (Math.abs(det) < 1e-6) return null;
@@ -3303,18 +3336,18 @@
       const el = document.querySelector("#field"), canvas = document.querySelector("#field-canvas");
       const L = 100, EZ = 10, W = 53.3, HL = L / 2 + EZ, HW = W / 2;
       let flat = [], solid = [];
-      const quad = (list, pts, color) => list.push({ pts, color });
+      const quad = (list, pts, color, boxFace = false) => list.push({ pts, color, boxFace });
       let colliders = [];
       const box = (x0, x1, y0, y1, z0, z1, color, side, noCollide) => {
         if (x0 > x1) [x0, x1] = [x1, x0];
         if (z0 > z1) [z0, z1] = [z1, z0];
         const v = (x, y, z) => [x, y, z], sc = side || color;
-        quad(solid, [v(x0, y0, z1), v(x1, y0, z1), v(x1, y1, z1), v(x0, y1, z1)], sc);
-        quad(solid, [v(x0, y0, z0), v(x1, y0, z0), v(x1, y1, z0), v(x0, y1, z0)], sc);
-        quad(solid, [v(x0, y0, z0), v(x0, y0, z1), v(x0, y1, z1), v(x0, y1, z0)], sc);
-        quad(solid, [v(x1, y0, z0), v(x1, y0, z1), v(x1, y1, z1), v(x1, y1, z0)], sc);
-        quad(solid, [v(x0, y1, z0), v(x1, y1, z0), v(x1, y1, z1), v(x0, y1, z1)], color);
-        quad(solid, [v(x0, y0, z0), v(x1, y0, z0), v(x1, y0, z1), v(x0, y0, z1)], sc);
+        quad(solid, [v(x0, y0, z1), v(x1, y0, z1), v(x1, y1, z1), v(x0, y1, z1)], sc, true);
+        quad(solid, [v(x0, y0, z0), v(x0, y1, z0), v(x1, y1, z0), v(x1, y0, z0)], sc, true);
+        quad(solid, [v(x0, y0, z0), v(x0, y0, z1), v(x0, y1, z1), v(x0, y1, z0)], sc, true);
+        quad(solid, [v(x1, y0, z0), v(x1, y1, z0), v(x1, y1, z1), v(x1, y0, z1)], sc, true);
+        quad(solid, [v(x0, y1, z0), v(x0, y1, z1), v(x1, y1, z1), v(x1, y1, z0)], color, true);
+        quad(solid, [v(x0, y0, z0), v(x1, y0, z0), v(x1, y0, z1), v(x0, y0, z1)], sc, true);
         if (!noCollide) colliders.push({ x0, x1, y0, y1, z0, z1 });
       };
       const holeBox = (x0, x1, y0, y1, z0, z1, hx0, hx1, hz0, hz1, color, side, noCollide) => {
@@ -3671,9 +3704,9 @@
         }
         return direction * safeDistance / .7;
       }
-      let running = false, last = 0, lastRender = 0, lastHudAt = 0, gl, prog, loc, groundBuf, solidBuf, groundN, solidN;
+      let running = false, last = 0, lastRender = 0, lastHudAt = 0, qualityCheckAt = 0, frameTimeAverage = 16.67, resolutionScale = 1, gl, prog, loc, groundBuf, solidBuf, boxBuf, groundN, solidN, boxN;
       const lowPowerDevice = (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
-      const frameInterval = 16.67;
+      const remoteInterpolationDelay = 67;
       const SKY = [.5, .87, 1];
       const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
       const LIGHT = [.35, .8, .5];
@@ -3736,16 +3769,18 @@
         });
         return Object.entries(out).map(([name, arr]) => ({ name, data: new Float32Array(arr) }));
       };
-      let texProg, texGround = [], texSolid = [];
+      let texProg, texGround = [], texSolid = [], texBox = [];
       const texOf = {};
       function uploadScene() {
         if (groundBuf) gl.deleteBuffer(groundBuf);
         if (solidBuf) gl.deleteBuffer(solidBuf);
-        [...texGround, ...texSolid].forEach((group) => gl.deleteBuffer(group.buf));
+        if (boxBuf) gl.deleteBuffer(boxBuf);
+        [...texGround, ...texSolid, ...texBox].forEach((group) => gl.deleteBuffer(group.buf));
         const buf = (list, shade) => { const b = gl.createBuffer(), d = pack(list, shade); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return [b, d.length / 6]; };
         const texBufs = (list, shade) => packTex(list, shade).map(({ name, data }) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return { name, buf: b, n: data.length / 8 }; });
-        [groundBuf, groundN] = buf(flat, false); [solidBuf, solidN] = buf(solid, true);
-        texGround = texBufs(flat, false); texSolid = texBufs(solid, true);
+        const boxFaces = solid.filter((q) => q.boxFace), otherSolids = solid.filter((q) => !q.boxFace);
+        [groundBuf, groundN] = buf(flat, false); [solidBuf, solidN] = buf(otherSolids, true); [boxBuf, boxN] = buf(boxFaces, true);
+        texGround = texBufs(flat, false); texSolid = texBufs(otherSolids, true); texBox = texBufs(boxFaces, true);
       }
       function initTextures() {
         const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
@@ -3755,7 +3790,7 @@
           float n=.1, f=1000.; gl_Position=vec4(x1*fs.x, y2*fs.y, (z2*(f+n)-2.*f*n)/(f-n), z2); vt=t; vs=s; vd=z2; }`));
         gl.attachShader(texProg, mk(gl.FRAGMENT_SHADER, `precision mediump float; varying vec2 vt; varying vec3 vs; varying float vd; varying vec3 vw; uniform sampler2D tex; uniform vec3 sky;
           uniform vec4 smc[3]; uniform vec3 smf; uniform vec3 smcol[3];
-          vec3 fogIt(vec3 col, vec3 dd){ float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
+          vec3 fogIt(vec3 col, vec3 dd){ if(smf.x<=0.&&smf.y<=0.&&smf.z<=0.) return col; float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
             for(int i=0;i<3;i++){ vec3 oc=-smc[i].xyz; float b=dot(oc,dir); float h=b*b-dot(oc,oc)+smc[i].w*smc[i].w;
               if(h>0.){ h=sqrt(h); float density=max(min(-b+h,L)-max(-b-h,0.),0.)*smf[i]; acc+=density; fogColor+=smcol[i]*density; } }
             return mix(col, acc>0. ? fogColor/acc : col, 1.-exp(-acc*.75)); }
@@ -3788,6 +3823,16 @@
           img.src = "assets/tex/" + def.file;
         });
       }
+      function drawTexGroups(drawList) {
+        for (const g of drawList) {
+          gl.bindTexture(gl.TEXTURE_2D, texOf[g.name]);
+          gl.bindBuffer(gl.ARRAY_BUFFER, g.buf);
+          gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+          gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 12);
+          gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 32, 20);
+          gl.drawArrays(gl.TRIANGLES, 0, g.n);
+        }
+      }
       function drawTex(groups) {
         if (!groups.length) return;
         gl.useProgram(texProg);
@@ -3799,14 +3844,7 @@
         setSmoke(texProg, true);
         gl.uniform1i(u("tex"), 0);
         gl.activeTexture(gl.TEXTURE0);
-        for (const g of groups) {
-          gl.bindTexture(gl.TEXTURE_2D, texOf[g.name]);
-          gl.bindBuffer(gl.ARRAY_BUFFER, g.buf);
-          gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
-          gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 12);
-          gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 32, 20);
-          gl.drawArrays(gl.TRIANGLES, 0, g.n);
-        }
+        drawTexGroups(groups);
         gl.disableVertexAttribArray(0); gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2);
         gl.useProgram(prog);
       }
@@ -3853,7 +3891,7 @@
         gl.useProgram(prog);
       }
       function initGL() {
-        gl = canvas.getContext("webgl", { antialias: true });
+        gl = canvas.getContext("webgl", { antialias: !lowPowerDevice });
         const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
         prog = gl.createProgram();
         gl.attachShader(prog, mk(gl.VERTEX_SHADER, `attribute vec3 p; attribute vec3 c; uniform vec3 cam; uniform vec4 rot; uniform vec2 fs; varying vec3 vc; varying float vd; varying vec3 vw;
@@ -3861,7 +3899,7 @@
           float n=.1, f=1000.; gl_Position=vec4(x1*fs.x, y2*fs.y, (z2*(f+n)-2.*f*n)/(f-n), z2); vc=c; vd=z2; }`));
         gl.attachShader(prog, mk(gl.FRAGMENT_SHADER, `precision mediump float; varying vec3 vc; varying float vd; varying vec3 vw; uniform vec3 sky;
           uniform vec4 smc[3]; uniform vec3 smf; uniform vec3 smcol[3]; uniform float al;
-          vec3 fogIt(vec3 col, vec3 dd){ float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
+          vec3 fogIt(vec3 col, vec3 dd){ if(smf.x<=0.&&smf.y<=0.&&smf.z<=0.) return col; float L=length(dd); if(L<.001) return col; vec3 dir=dd/L; float acc=0.; vec3 fogColor=vec3(0.);
             for(int i=0;i<3;i++){ vec3 oc=-smc[i].xyz; float b=dot(oc,dir); float h=b*b-dot(oc,oc)+smc[i].w*smc[i].w;
               if(h>0.){ h=sqrt(h); float density=max(min(-b+h,L)-max(-b-h,0.),0.)*smf[i]; acc+=density; fogColor+=smcol[i]*density; } }
             return mix(col, acc>0. ? fogColor/acc : col, 1.-exp(-acc*.75)); }
@@ -6143,19 +6181,22 @@
         if (current < weapons[id].kind.uses) { charges[id] = current + 1; say(id === "frag" ? "FRAG RECHARGED" : id === "molotov" ? "MOLOTOV RECHARGED" : id === "steel-bars" ? "STEEL BARS RECHARGED" : "TORNADO RECHARGED"); }
         nextGrenadeRecharge = tNow + 15;
       }
+      const smokeCenters = new Float32Array(12), smokeFactors = new Float32Array(3), smokeColors = new Float32Array(9);
       function setSmoke(program, on) {
-        smokes = smokes.filter((sm) => tNow - sm.t0 < SMOKE_LIFE);
-        const c = new Float32Array(12), f = new Float32Array(3), colors = new Float32Array(9);
+        for (let i = smokes.length - 1; i >= 0; i--) {
+          if (tNow - smokes[i].t0 >= SMOKE_LIFE) smokes.splice(i, 1);
+        }
+        smokeCenters.fill(0); smokeFactors.fill(0); smokeColors.fill(0);
         for (let i = 0; i < 3; i++) {
           const sm = smokes[smokes.length - 1 - i];
           if (!sm || !on) continue;
           const age = tNow - sm.t0, g = smokeFade(sm);
-          c.set([sm.x - renderCam.x, sm.y - renderCam.y, sm.z - renderCam.z,
-            SMOKE_R * (.4 + .6 * Math.min(1, age / 1.5)) * (sm.tornado ? .8 : 1)], i * 4); f[i] = g * (sm.tornado ? .35 : 1);
-          colors.set(sm.toxic ? [.7, .8, .2] : [.72, .74, .76], i * 3);
+          smokeCenters.set([sm.x - renderCam.x, sm.y - renderCam.y, sm.z - renderCam.z,
+            SMOKE_R * (.4 + .6 * Math.min(1, age / 1.5)) * (sm.tornado ? .8 : 1)], i * 4); smokeFactors[i] = g * (sm.tornado ? .35 : 1);
+          smokeColors.set(sm.toxic ? [.7, .8, .2] : [.72, .74, .76], i * 3);
         }
-        gl.uniform4fv(gl.getUniformLocation(program, "smc"), c); gl.uniform3fv(gl.getUniformLocation(program, "smf"), f);
-        gl.uniform3fv(gl.getUniformLocation(program, "smcol[0]"), colors);
+        gl.uniform4fv(gl.getUniformLocation(program, "smc"), smokeCenters); gl.uniform3fv(gl.getUniformLocation(program, "smf"), smokeFactors);
+        gl.uniform3fv(gl.getUniformLocation(program, "smcol[0]"), smokeColors);
       }
       function tornadoQuads(sm) {
         const list = [], age = tNow - sm.t0, growth = Math.min(1, Math.max(0, age / 1.5));
@@ -6666,6 +6707,9 @@
       function medkitActionQuads() {
         const elapsed = tNow - medkitActionStart;
         if (elapsed >= medkitActionDuration) { medkitActionStart = -1; return []; }
+        const medkitFinish = customOf({ id: "medkit" }).finish;
+        const cacheKey = `${medkitActionStart}|${Math.floor(elapsed * 30)}|${charges.medkit ?? 3}|${medkitFinish}`;
+        if (cacheKey === medkitActionQuads.cacheKey) return medkitActionQuads.cache;
         const list = [], clamp = (value) => Math.max(0, Math.min(1, value));
         const smooth = (value) => { const t = clamp(value); return t * t * (3 - 2 * t); };
         const mix = (from, to, amount) => from + (to - from) * amount;
@@ -6696,19 +6740,9 @@
         const caseZ = .76;
         const lidOpen = smooth((elapsed - .62) / .48);
         const lidAngle = 1.8 * lidOpen;
-        const modelScale = [.09, .09, .1], hingeY = .65 * modelScale[1], hingeZ = .76 * modelScale[2];
-        const medkitPoint = (point, lid = false) => {
-          const local = [point[0] * modelScale[0], point[1] * modelScale[1], point[2] * modelScale[2]];
-          if (!lid) return [caseX + local[0], caseY + local[1], caseZ + local[2]];
-          const y = local[1] - hingeY, z = local[2] - hingeZ;
-          return [caseX + local[0], caseY + hingeY + y * Math.cos(lidAngle) - z * Math.sin(lidAngle),
-            caseZ + hingeZ + y * Math.sin(lidAngle) + z * Math.cos(lidAngle)];
-        };
-        const medkitFinish = customOf({ id: "medkit" }).finish;
-        const drawModelParts = (parts, lid = false) => parts.forEach((part) => part.triangles.forEach((triangle) => {
-          list.push({ pts: triangle.map((point) => medkitPoint(point, lid)),
-            color: finishMaterialColor("medkit", part.m, medkitFinish) });
-        }));
+        const hingeY = .06, hingeZ = .065, lidPivot = [caseX, caseY + hingeY, caseZ + hingeZ];
+        const caseColor = finishMaterialColor("medkit", "medkitWhite", medkitFinish);
+        const lidBox = (center, size, color) => box(center, size, color, lidAngle, lidPivot, "x");
         const addBandageRoll = (center, radius = .022, halfLength = .048) => {
           const sides = 8;
           const ring = (angle, z) => [center[0] + Math.cos(angle) * radius,
@@ -6731,8 +6765,10 @@
         };
 
         if (elapsed < 2.32) {
-          drawModelParts(medkitBodyParts);
-          drawModelParts(medkitLidParts, true);
+          box([caseX, caseY, caseZ], [.23, .12, .17], caseColor);
+          lidBox([caseX, caseY + .075, caseZ], [.23, .025, .17], caseColor);
+          lidBox([caseX, caseY + .09, caseZ], [.075, .008, .02], materials.medkitRed);
+          lidBox([caseX, caseY + .09, caseZ], [.02, .008, .075], materials.medkitRed);
           box([caseX, caseY - .05, caseZ], [.21, .006, .105], "#303a34");
           box([caseX, caseY - .045, caseZ], [.19, .004, .085], "#515b50");
           [-.095, .095].forEach((x) => box([caseX + x, caseY - .005, caseZ], [.008, .006, .095], "#d5d9d0"));
@@ -6811,6 +6847,9 @@
           }
 
         }
+        medkitActionQuads.cacheKey = cacheKey;
+        medkitActionQuads.cache = list;
+        list.medkitCacheKey = cacheKey;
         return list;
       }
       function barricadeActionQuads() {
@@ -7088,7 +7127,7 @@
         gl.uniform1f(al, .4); drawBuf(barrierBuf, barrierN);
         gl.uniform1f(al, 1); gl.depthMask(true); gl.disable(gl.BLEND);
       }
-      let dynBuf;
+      let dynBuf, medkitDynBuf, medkitDynVertexCount = 0, medkitDynCacheKey = "";
       const dynTexBuffers = {};
       function drawDynamicTextures(list) {
         const groups = packTex(list, true);
@@ -7102,6 +7141,21 @@
       }
       function drawDynamic(list, shade) {
         if (!list.length) return;
+        if (list.medkitCacheKey) {
+          if (list.medkitCacheKey === medkitDynCacheKey) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, medkitDynBuf);
+            drawBuf(medkitDynBuf, medkitDynVertexCount);
+            return;
+          }
+          const d = pack(list, shade);
+          if (!medkitDynBuf) medkitDynBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, medkitDynBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW);
+          medkitDynVertexCount = d.length / 6;
+          medkitDynCacheKey = list.medkitCacheKey;
+          drawBuf(medkitDynBuf, medkitDynVertexCount);
+          return;
+        }
         const d = pack(list, shade);
         if (!dynBuf) dynBuf = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, dynBuf); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW);
@@ -7338,11 +7392,26 @@
           : `${watching ? `SPECTATING ${watching.name}` : "NO TEAMMATES ALIVE"}<small style="display:block;font-size:13px;opacity:.8;letter-spacing:1.2px">CLICK next teammate · RIGHT CLICK previous</small>` : "";
       }
 
+      function remoteModelVisible(position) {
+        const dx = position.x - renderCam.x, dy = position.y - renderCam.y, dz = position.z - renderCam.z;
+        if (dx * dx + dy * dy + dz * dz > 240 * 240) return false;
+        const x = dx * Math.cos(cam.yaw) - dz * Math.sin(cam.yaw);
+        const z = dx * Math.sin(cam.yaw) + dz * Math.cos(cam.yaw);
+        const depth = z * Math.cos(cam.pitch) + dy * Math.sin(cam.pitch);
+        const halfWidth = depth * (canvas.clientWidth || 1) / Math.max(1, (canvas.clientHeight || 1) * viewScale);
+        return depth > -.5 && Math.abs(x) < Math.max(1.5, halfWidth + 1.5);
+      }
+
       function frame(now) {
         if (!running) return;
-        if (lastRender && now - lastRender < frameInterval) { requestAnimationFrame(frame); return; }
+        if (lastRender) frameTimeAverage += (now - lastRender - frameTimeAverage) * .1;
         const dt = Math.min(.05, (now - last) / 1000); last = now;
         lastRender = now;
+        if (now - qualityCheckAt >= 1000) {
+          if (frameTimeAverage > 17.5) resolutionScale = Math.max(.75, resolutionScale * .9);
+          else if (frameTimeAverage < 16.8) resolutionScale = Math.min(1, resolutionScale * 1.05);
+          qualityCheckAt = now;
+        }
         const k = (n) => keys.has(n);
         cam.yaw += (drone.deploying ? 0 : k("arrowright") - k("arrowleft")) * 1.8 * dt;
         const sprinting = !drone.active && !drone.deploying && !crouched && isSprinting();
@@ -7438,7 +7507,11 @@
         canvas.style.transform = drone.active || dead ? "none" : `rotate(${-lean * 12}deg) scale(${leanScale})`;
         fieldTags.style.transform = canvas.style.transform;
         if (selectedOperatorId === "mr-m") updateCompanionDrones();
-        if (multiplayer.match && multiplayer.connected && !dead && now - multiplayer.lastStateAt >= 50) {
+        multiplayer.remotePlayers.forEach((player) => {
+          const samples = multiplayer.remoteStateSamples.get(player.id);
+          if (samples?.length) player.state = interpolateRemoteState(samples, now - remoteInterpolationDelay);
+        });
+        if (multiplayer.match && multiplayer.connected && !dead && now - multiplayer.lastStateAt >= 1000 / 30) {
           const bodyState = operatorState();
           const companions = drone.companions.map((entry) => ({ slot: entry.slot, x: entry.x, y: entry.y, z: entry.z, yaw: entry.yaw, mode: entry.mode,
             targetId: entry.targetId?.startsWith("player-") ? entry.targetId.slice(7) : null }));
@@ -7452,12 +7525,13 @@
           multiplayer.lastStateAt = now;
         }
         const cssWidth = canvas.clientWidth || window.innerWidth, cssHeight = canvas.clientHeight || window.innerHeight;
-        const dpr = Math.min(window.devicePixelRatio || 1, lowPowerDevice ? 1 : 1.25);
-        const pixelBudget = lowPowerDevice ? 850000 : 1800000;
-        const pixelScale = Math.min(1, Math.sqrt(pixelBudget / (cssWidth * cssHeight)));
+        const dpr = Math.min(window.devicePixelRatio || 1, lowPowerDevice ? 1.15 : 1.5);
+        const pixelBudget = (lowPowerDevice ? 2000000 : 3500000) * resolutionScale * resolutionScale;
+        const pixelScale = Math.min(1, Math.sqrt(pixelBudget / (cssWidth * cssHeight * dpr * dpr)));
         const w = Math.max(1, Math.round(cssWidth * dpr * pixelScale)), h = Math.max(1, Math.round(cssHeight * dpr * pixelScale));
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
         gl.viewport(0, 0, w, h);
+        gl.depthMask(true);
         gl.clearColor(...SKY, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.useProgram(prog);
         const u = (n) => gl.getUniformLocation(prog, n);
@@ -7474,7 +7548,10 @@
         if (!isCanyon()) drawLogo();
         gl.enable(gl.DEPTH_TEST);
         drawBuf(solidBuf, solidN);
+        gl.disable(gl.CULL_FACE);
+        drawBuf(boxBuf, boxN);
         drawTex(texSolid);
+        drawTex(texBox);
         const dq = [];
         dummies.forEach((d) => {
           if (!d.zombie) return dummyQuads(dq, d);
@@ -7485,12 +7562,15 @@
         });
         multiplayer.remotePlayers.forEach((player) => {
           const state = player.state;
-          if (!state || player.health <= 0) return;
-          const uniform = player.team === multiplayer.match?.team;
-          if (!(dead && player.id === spectate.id)) operatorMeshQuads(dq, player, uniform ? "#667653" : "#8e4a3e");
-          if (state.droneState) droneWorldQuads(dq, state.droneState,
+          if (!state) return;
+          if (player.health > 0 && remoteModelVisible(state)) {
+            const uniform = player.team === multiplayer.match?.team;
+            if (!(dead && player.id === spectate.id)) operatorMeshQuads(dq, player, uniform ? "#667653" : "#8e4a3e");
+          }
+          if (state.droneState && remoteModelVisible(state.droneState)) droneWorldQuads(dq, state.droneState,
             state.droneState.mode === "camera" ? state.cameraDroneFinish : state.droneFinish);
           (state.companions || []).forEach((companion) => {
+            if (!remoteModelVisible(companion)) return;
             droneWorldQuads(dq, companion, state.droneFinish);
             if (companion.mode === "attacker" && companion.targetId) droneLaserQuads(dq, companion, remoteDroneTarget(companion.targetId));
           });
@@ -7733,7 +7813,7 @@
         if (drone.active) recallDrone();
         drone.companions = [];
         if (multiplayer.match && multiplayer.connected) multiplayer.socket.send(JSON.stringify({ type: "leave_match" }));
-        multiplayer.match = null; multiplayer.round = null; multiplayer.objectives = []; multiplayer.remotePlayers.clear();
+        multiplayer.match = null; multiplayer.round = null; multiplayer.objectives = []; multiplayer.remotePlayers.clear(); multiplayer.remoteStateSamples.clear();
         freeplayMode = false; trainingDefuseMode = false; zombieMode = false; zombieRound = null; dummies = []; interactState.id = null; objectiveView.clear();
         safeRespawnAt = 0; safeImmuneUntil = 0;
         if (locked()) document.exitPointerLock();
@@ -7764,7 +7844,7 @@
         crouched = false; eyeHeight = EYE; lean = 0;
         el.classList.add("open"); if (!gl) initGL();
         if (practice) {
-          multiplayer.match = null; multiplayer.round = null; multiplayer.remotePlayers.clear();
+          multiplayer.match = null; multiplayer.round = null; multiplayer.remotePlayers.clear(); multiplayer.remoteStateSamples.clear();
           if (isCanyon()) Object.assign(cam, GrandCanyon.spawns[1][0], { pitch: 0, vy: 0 });
           else { cam.x = -30; cam.y = EYE; cam.z = HW + 4; cam.yaw = Math.atan2(30, -(HW + 4)); cam.pitch = -.05; cam.vy = 0; }
           practiceSpawn = { x: cam.x, z: cam.z };
@@ -7792,8 +7872,8 @@
     async function openField(options) {
       try { await weaponModelsReady; }
       catch (error) {
-        console.error("Could not start without the item models:", error);
-        showToast("An item model could not be loaded. Check the ItemModels folder.");
+        console.error("Could not load the first-person weapon models:", error);
+        showToast("A first-person model could not be loaded. Check the item models.");
         return;
       }
       fieldView.open(options);
